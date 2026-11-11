@@ -13,7 +13,7 @@ description: "在本机用参考音频或视频提取可复用的角色音色，
 
 ## 本地运行
 
-脚本位于 [scripts/voice.py](scripts/voice.py)。已在 Apple Silicon 上用 MLX Audio 0.6.4 和 `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16` 验证。提取需要 FFmpeg。默认从 `$HOME/.mlx-serve/models/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16` 读权重。同一份权重放在其他位置时，在子命令前加 `--model-dir` 指定实际目录。
+提取音色使用 FFmpeg。默认从 `$HOME/.mlx-serve/models/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16` 读权重。同一份权重放在其他位置时，在子命令前加 `--model-dir` 指定实际目录。权重缺失时按本机实测环境恢复。 [本机环境与权重恢复](references/model-setup.md) · [合成脚本](scripts/voice.py)
 
 优先复用包含脚本依赖的 Python 环境。工作区已有 `tools/mlx-env` 时可先检查这个环境。将 `voice_env` 设为环境根目录，`voice_script` 设为技能脚本的绝对路径，其余变量用本次任务的输入和输出。
 

@@ -7,7 +7,7 @@
 | 技能 | 输入与产物 | 运行依赖 |
 | --- | --- | --- |
 | [角色拟人与电影分镜](skills/character-mv-storyboard/SKILL.md) | 角色设定、参考图或视频 → 定妆、场景资产、分镜和关键帧 | Codex 内置生图，视频阶段按选定工作流准备依赖 |
-| [本地声音克隆与合成](skills/local-voice-clone/SKILL.md) | 音频或视频 → 可复用的 `.safetensors` 音色，音色与台词 → WAV | Apple Silicon、MLX Audio 0.6.4、Qwen3-TTS 12Hz 1.7B Base，提取音色时使用 FFmpeg |
+| [本地声音克隆与合成](skills/local-voice-clone/SKILL.md) | 音频或视频 → 可复用的 `.safetensors` 音色，音色与台词 → WAV | 本机 Apple Silicon、MLX Audio 0.6.4、Qwen3-TTS 12Hz 1.7B Base，提取音色时使用 FFmpeg。 [本机环境与权重恢复](skills/local-voice-clone/references/model-setup.md) |
 
 ## 安装与调用
 
