@@ -1,0 +1,3 @@
+interface:
+  display_name: "本地声音克隆与合成"
+  short_description: "从参考音视频提取可复用音色向量，在本地合成并核对角色台词"
