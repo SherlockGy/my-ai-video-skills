@@ -237,6 +237,19 @@ def _r_concat(a):
     return av.concat(a.input, a.output, a.dry_run)
 
 
+def _b_cuts(p):
+    opt(p, "--input", "视频文件")
+    opt(p, "--threshold", "画面变化分数超过多少算切点，0 到 1 之间，默认 0.25", type=float)
+    opt(p, "--min-shot", "最短镜头秒数，距上一个切点不足这个时长的变化不算切点，默认 0.5", type=float)
+    opt(p, "--sheet", "可选：写出镜头总览图的路径，每个镜头取开头、中段、结尾 3 帧")
+
+
+@command("video cuts", "检测镜头切点，列出每个镜头的起止帧和时长，可选写出镜头总览图", ("input",))(_b_cuts)
+def _r_cuts(a):
+    from . import av
+    return av.cuts(a.input, 0.25 if a.threshold is None else a.threshold, 0.5 if a.min_shot is None else a.min_shot, a.sheet, a.dry_run)
+
+
 def _b_ainfo(p):
     opt(p, "--input", "音频文件，或带音轨的视频")
 

@@ -40,7 +40,7 @@
 ~~~text
 For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
 
-integrated_multimodal_description: [Shot 1] 3D CG, cinematic, {角色} shown in <Picture 1> remains {位置}, preserving {her/his} appearance, clothing, position, and the room layout. {画风卡的角色造型句} {画风卡的面部光线句} {从首帧状态接下去的动作}. {中间变化}. {结束状态}. {运镜}.
+integrated_multimodal_description: [Shot 1] {画风卡的画风开场句} {画风卡的表演强度句} {角色} shown in <Picture 1> remains {位置}, preserving {her/his} appearance, clothing, position, and the room layout. {画风卡的角色造型句} {画风卡的面部光线句} {从首帧状态接下去的动作}. {中间变化}. {结束状态}. {运镜}.
 
 overall_soundscape: {1 到 4 句}
 
@@ -52,7 +52,7 @@ non_diegetic_music: {1 到 3 句，没有配乐写 N/A}
 ~~~text
 How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the {S.SS}-second mark of the target video.
 
-integrated_multimodal_description: [Shot 1] 3D CG, cinematic, {角色} begins in the position and framing established by Picture 1. {画风卡的角色造型句} {从首帧到尾帧的可见变化，按先后写} and settles into the expression, pose, and composition established by Picture 2 at the end of the shot. {运镜}.
+integrated_multimodal_description: [Shot 1] {画风卡的画风开场句} {画风卡的表演强度句} {角色} begins in the position and framing established by Picture 1. {画风卡的角色造型句} {从首帧到尾帧的可见变化，按先后写} and settles into the expression, pose, and composition established by Picture 2 at the end of the shot. {运镜}.
 
 overall_soundscape: {1 到 4 句}
 

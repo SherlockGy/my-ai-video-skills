@@ -360,6 +360,41 @@ class AvTests(Base):
         silent = self.make_video("s.mp4", 24, audio=False)
         self.fails(3, "video", "concat", "--input", str(a), "--input", str(silent), "--output", str(self.tmp / "d.mp4"))
 
+    def make_cut_video(self, name, size="96x160"):
+        """红色 24 帧、测试图 30 帧、蓝色 20 帧，硬切在第 24 帧和第 54 帧。"""
+        path = self.tmp / name
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error",
+                        "-f", "lavfi", "-i", f"color=red:size={size}:rate=24:duration=1",
+                        "-f", "lavfi", "-i", f"testsrc=size={size}:rate=24:duration=1.25",
+                        "-f", "lavfi", "-i", f"color=blue:size={size}:rate=24:duration=0.8333",
+                        "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]", "-map", "[v]",
+                        "-frames:v", "74", "-pix_fmt", "yuv420p", str(path)], check=True)
+        return path
+
+    def test_cuts_detects_hard_cuts_and_writes_sheet(self):
+        video = self.make_cut_video("cuts.mp4")
+        sheet = self.tmp / "sheet.png"
+        code, data = call_json("video", "cuts", "--input", str(video), "--sheet", str(sheet))
+        self.assertEqual(code, 0, data)
+        shots = data["data"]["镜头"]
+        self.assertEqual([s["起始帧"] for s in shots], [0, 24, 54])
+        self.assertEqual([s["结束帧"] for s in shots], [23, 53, 73])
+        # 竖屏每行 2 个镜头：3 个镜头排 2 行，缩略图高 320
+        image = Image.open(sheet)
+        self.assertEqual(image.size[1], 2 * (320 + 26 + 16) + 8)
+        self.fails(3, "video", "cuts", "--input", str(video), "--sheet", str(sheet))
+
+    def test_cuts_min_shot_and_validation(self):
+        video = self.make_cut_video("cuts.mp4")
+        code, data = call_json("video", "cuts", "--input", str(video), "--min-shot", "1.5")
+        self.assertEqual(code, 0, data)
+        self.assertEqual([s["起始帧"] for s in data["data"]["镜头"]], [0, 54])
+        self.fails(2, "video", "cuts", "--input", str(video), "--threshold", "1")
+        self.fails(2, "video", "cuts", "--input", str(video), "--min-shot", "0")
+        before = snapshot(self.tmp)
+        self.ok("video", "cuts", "--input", str(video), "--sheet", str(self.tmp / "s2.png"), "--dry-run")
+        self.assertEqual(snapshot(self.tmp), before)
+
     def test_concat_aligns_audio_to_each_segment(self):
         # 第 1 段画面 2 秒、声音只有 1 秒；拼接后声音必须与总画面等长，第 2 段的声音不能前移
         short = self.tmp / "short.mp4"

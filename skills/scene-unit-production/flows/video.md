@@ -96,7 +96,7 @@ retention_analysis:
 <Picture 5> (blocking reference for [Shot 1]): fully_preserved - position, posture, and distance to {陈设} are retained.
 
 detailed_description:
-{画风卡的画风开场句}
+{画风卡的画风开场句} {画风卡的表演强度句}
 [Shot 1] {景别} from camera position {机位}, matching the view of <Picture {N}>; {这个机位的空间锚点：陈设在画面里的位置、主光来自哪一侧}. {角色首次出现：特征、画面里的位置、用陈设描述的位置、当前动作}. {画风卡的面部光线句} {起始状态}. {镜内变化}. {结束状态并保持到切点}. {运镜}. {同步声音}.
 [Shot 2] At {MM:SS.mmm}, the camera cuts to {景别} from camera position {机位}, matching the view of <Picture {N}>. {……}
 
@@ -121,7 +121,7 @@ non_diegetic_music:
 - `retention_analysis`
   - 每个标签一行，写保留了什么，不写说话人编号。
 - `detailed_description`
-  - 开头先写画风开场句，再写 `[Shot 1]`。
+  - 开头先写画风开场句，紧接着写表演强度句，再写 `[Shot 1]`。两句都从画风卡原样取。
   - `[Shot 1]` 不写时间。之后每镜以 `[Shot N] At MM:SS.mmm, the camera cuts to` 开头。
   - 切点时间是该镜之前各镜时长的累加，严格递增，小于本段时长，只写单一时间点。
   - 每镜按固定顺序写：景别与机位并指明对应的空景，空间锚点，角色位置，按逐秒节拍写起始状态、镜内变化和结束状态，运镜，同步声音。
@@ -135,9 +135,14 @@ non_diegetic_music:
 
 - 按眉、眼、嘴、面颊的顺序写具体动作，一镜只有一个主要变化。
 - 到达终点表情后写 `holds the expression until the cut`。
-- 幅度大的表情同时写出保持不变的造型，例如 `her eyes curve into crescents while keeping their large clear shape`、`her cheeks lift and stay round and smooth`。
-- 照分镜表写目标表情的实际幅度，不加削弱幅度的词。
+- 幅度大的表情同时写出保持不变的造型，用画风卡角色造型句里的五官描述：
+  - 游戏 CG，例如 `her eyes curve into crescents while keeping their large clear shape`、`her cheeks lift and stay round and smooth`。
+  - AI 数字人，例如 `her eyes curve while keeping their natural almond shape`、`her skin stays flawless and smooth`。
+- 照分镜表写目标表情的实际幅度，强弱用五官动作表达，不单独加削弱或放大幅度的形容词。全段的强度由画风开场句之后的表演强度句统一约束，按画风卡的档位取。
 - 没有对白的镜头写清嘴的状态，例如 `her lips remain closed`。
+- 不写 tears、teardrops、crying、glistening eyes 这类词，否定的写法也不写：`tears that do not fall` 照样会生成泪滴。只有分镜表明确要求流泪的镜头才写，并写清泪水在哪里、什么时候出现。
+- 一段里没有流泪的镜头时，在表演强度句之后加一句：`{Her/His} eyes stay clear and bright and {her/his} cheeks stay clean and dry in every shot.`
+- 相邻镜头里相近的情绪，例如嫌弃与委屈，用不同的头部姿态写开：嫌弃写抬下巴、从鼻尖往下看，委屈写低头、眼神垂向一侧。
 
 ### 运镜词
 
@@ -161,7 +166,7 @@ non_diegetic_music:
 
 ### 示例
 
-场景为后台化妆间，一段 3 个镜头，时长 4 秒、4 秒、4.25 秒，`length` 取 294。接入顺序为脸部定妆、人物主体图、机位 A 空景、机位 B 空景、定位图。
+场景为后台化妆间，一段 3 个镜头，时长 4 秒、4 秒、4.25 秒，`length` 取 294。接入顺序为脸部定妆、人物主体图、机位 A 空景、机位 B 空景、定位图。画风卡为游戏 CG 类别、外放档，这一段没有接表情板。
 
 ~~~text
 subject_definitions:
@@ -180,7 +185,7 @@ retention_analysis:
 <Picture 5> (blocking reference for [Shot 1]): fully_preserved - seat position, posture, and distance to the dressing table are retained.
 
 detailed_description:
-The target video is a high-end 3D CG game cinematic. The character has a designed, stylized face, while skin shading, hair strands, fabric, metal, the set, lighting, and depth of field are rendered with realistic detail.
+The target video is a high-end 3D CG game cinematic. The character has a designed, stylized face, while skin shading, hair strands, fabric, metal, the set, lighting, and depth of field are rendered with realistic detail. Each emotion is played out fully: one or two features lead it while her eyes stay open with life and her jaw line and lip shape stay intact.
 [Shot 1] A medium close-up from camera position A, matching the view of <Picture 3>; a shallow depth of field keeps the clothes rack and the east wall softly blurred. <Subject 1>, the young woman with long dark hair in a low ponytail and a cream knit cardigan, sits on the chair in front of the dressing table as placed in <Picture 5>, her body turned toward the mirror and her face toward the camera. Soft, wrapping key light from the mirror bulbs falls on her face with gentle shadow transitions. She begins with a blank, bored look, chin resting on her right hand, eyes lowered. Her eyes lift and find the camera, her eyebrows rise slightly, and her lips part in mild surprise, then close; she holds the look until the cut. The camera holds a static shot and shakes slightly.
 [Shot 2] At 00:04.000, the camera cuts to a close-up from camera position B, matching the view of <Picture 4>, with the lit mirror bulbs glowing out of focus at the right edge of the frame. <Subject 1> faces the camera at a three-quarter angle. Her eyebrows lift, her eyes curve into crescents while keeping their large clear shape, the corners of her mouth rise into a wide closed-lip smile, and her cheeks lift and stay round and smooth. She holds the smile until the cut. The camera pushes in with small amplitude at slow speed.
 [Shot 3] At 00:08.000, the camera cuts back to a medium close-up from camera position A, matching the view of <Picture 3>. <Subject 1> sits on the same chair in the same posture as in Shot 1. Her smile drops; her eyebrows draw together and lower, her eyes narrow slightly while staying large and clear, and her lips press into a firm line as she stares at the camera in mock anger. After a beat her shoulders drop and her face relaxes to neutral, lips closed. The camera holds a static shot.
@@ -203,15 +208,18 @@ N/A
    - 字幕与转写互相核对，专名和短句单独确认。
    - 对白语言取进度台账「基本信息」里的对白语言，不翻译台词。
 2. 正式角色对白由 H3 随画面联合生成。独立合成整句再贴音轨，只用于修复、替换或用户指定的后期配音。同一句话不同时用 H3 原生声音和外部合成声音。
+   - 预先合成整条人声轨再让 H3 照着对口型，口型、表情和呼吸容易与声音脱节，听感不自然，只作为临时修复手段，不作为常规配音路线。
+   - 嫌 H3 的声音平时，先按第 3 条重做音色参考。
 3. 音色参考。
    - 每个说话人一段获授权的清晰 WAV，在资产台账里是先验或已确认的声音类资产，用 `--ref` 和图片一起登记进提示词档案。
+   - 时长 10 到 20 秒，包含这个角色会用到的多种情绪，例如开心、疑问、委屈、生气、笑，句间留约 0.4 秒停顿。只有一种平稳语气的短参考，生成的声音也会偏平。
    - 一个说话人只用一段音色参考，说话人多时才能分清谁在说。
-   - 手头是 `$local-voice-clone` 导出的 `.safetensors` 音色向量时，先合成一小段参考 WAV，由用户指定为先验资产后再用。
+   - 手头是 `$local-voice-clone` 导出的 `.safetensors` 音色向量时，先按上一条的要求合成参考 WAV：每种情绪一句，每句合成 3 到 5 遍挑最有情绪的一遍，按句拼成一段 WAV，句间留约 0.4 秒停顿。由用户指定为先验资产后再用。
    - 工作流里音频接 `ref_audios`，并确认 `audio_vae` 已接入。图片编号与音频编号互相独立，视频自带的音轨先编号，独立音频接着编号。
 
 ### 提示词里的写法
 
-音色参考只提供音色，不提供台词，也不提供说话方式。语气、语速、情绪必须写在提示词里。
+音色参考提供音色，也会影响说话方式：H3 会跟随参考里的音色和语气起伏，但不会照搬参考里的台词。每一句的语气、语速、情绪仍然要写在提示词里，参考的起伏越大，提示词写的情绪越容易被演出来。
 
 - `subject_definitions` 为每段音色参考加一行，说话人编号跟着目标视频里的说话人走：
 
@@ -220,10 +228,10 @@ N/A
   ```
 
 - `summary` 的任务类型写 `[reference generation + audio reference]`。
-- `retention_analysis` 加一行，用 `reference`，表示只参考音色、不复制原音频：
+- `retention_analysis` 加一行，用 `reference`，表示参考音色和说话方式、不复制原音频：
 
   ```text
-  <Audio 1>: reference - the dialogue of <Subject 1> follows the voice timbre of <Audio 1> without copying the original signal.
+  <Audio 1>: reference - the dialogue of <Subject 1> follows the voice timbre and expressive delivery of <Audio 1> without copying the original signal or its words.
   ```
 
   `retention_analysis` 里不写说话人编号。
@@ -280,6 +288,12 @@ N/A
 | 拼接时统一加 | `N/A` | 无 |
 | 场景内音乐 | `N/A` | 音乐作为场景里的声音，写进 `detailed_description` 对应镜头：来源、在画面哪里、音量、是否跨切点延续。跨切点时在前后两镜都写明继续播放 |
 | 卡点 | `N/A` | 见下 |
+
+配乐的来源：
+
+- 用户想要参考片段里那种配乐时，不仿制原曲。原曲多半有版权，仿到旋律相近就有侵权风险。
+- 记录原曲的速度、调性、配器类型和能量走向，交给用户：用户自己选曲，或用这些要素生成一首同风格的原创曲。
+- 用于拼接的配乐必须是不含人声的独立音频文件。从参考片段里降噪或分离出来的配乐，会残留人声杂音，不用。
 
 卡点方式：
 

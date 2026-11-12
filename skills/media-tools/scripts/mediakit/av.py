@@ -191,6 +191,106 @@ def concat(inputs: list[str], output: str, dry_run: bool) -> tuple[dict, list[st
     return data, lines
 
 
+# ---------- 切点检测 ----------
+
+
+def _scene_scores(path: Path) -> list[float]:
+    """逐帧的画面变化分数（0 到 1）。用 metadata 滤镜把分数写进本次调用自己的临时文件，再按固定格式解析。"""
+    temp = TempOutput(Path("scene-scores.txt"))
+    try:
+        # 临时文件名不含特殊字符，在它所在目录运行 ffmpeg，避免滤镜参数里的路径转义
+        args = [_tool("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(path.resolve()), "-an",
+                "-vf", f"scale=320:-2,select='gte(scene\\,0)',metadata=print:file={temp.path.name}", "-f", "null", "-"]
+        completed = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=temp.path.parent)
+        if completed.returncode != 0:
+            raise StateError(f"切点检测失败：{completed.stderr.strip()[-300:] or '没有错误输出'}")
+        text = temp.path.read_text(encoding="utf-8", errors="replace")
+    finally:
+        temp.discard()
+    scores = [float(s) for s in re.findall(r"lavfi\.scene_score=([0-9.]+)", text)]
+    if not scores:
+        raise StateError(f"没有读到 {path.name} 的画面变化分数")
+    return scores
+
+
+def _grab_frames(path: Path, numbers: list[int], width: int, height: int) -> list[bytes]:
+    """按帧号取出若干帧，缩放后以 RGB 原始像素从管道读回，不落临时图片。"""
+    select = "+".join(f"eq(n\\,{n})" for n in numbers)
+    args = [_tool("ffmpeg"), "-nostdin", "-loglevel", "error", "-i", str(path), "-an",
+            "-vf", f"select='{select}',scale={width}:{height}", "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    completed = subprocess.run(args, capture_output=True)
+    if completed.returncode != 0:
+        raise StateError(f"抽帧失败：{completed.stderr.decode('utf-8', 'replace').strip()[-300:]}")
+    size = width * height * 3
+    data = completed.stdout
+    if len(data) != size * len(numbers):
+        raise StateError(f"抽帧数量不对：应为 {len(numbers)} 帧，实际 {len(data) // size} 帧")
+    return [data[i * size:(i + 1) * size] for i in range(len(numbers))]
+
+
+def cuts(input_path: str, threshold: float, min_shot: float, sheet: str | None, dry_run: bool) -> tuple[dict, list[str]]:
+    """检测镜头切点：画面变化分数超过阈值、且距上一个切点不少于最短镜头时长的帧，算作新镜头的第一帧。"""
+    if not 0 < threshold < 1:
+        raise UsageError("--threshold 必须在 0 到 1 之间，不含两端")
+    if min_shot <= 0:
+        raise UsageError("--min-shot 必须大于 0")
+    from . import images
+    sheet_out = require_new_output(sheet, images.IMAGE_EXT) if sheet else None
+    source = require_input(input_path, "视频")
+    if dry_run:
+        return ({"输入": source, "阈值": threshold, "最短镜头秒": min_shot, "总览图": sheet_out},
+                [f"将检测 {source.name} 的切点，阈值 {threshold}，最短镜头 {min_shot} 秒" + (f"，并写出总览图 {sheet_out}" if sheet_out else "")])
+    facts = video_facts(source)
+    fps = Fraction(facts["帧率分数"])
+    scores = _scene_scores(source)
+    min_frames = max(1, round(min_shot * float(fps)))
+    starts = [0]
+    for n, score in enumerate(scores):
+        if n > 0 and score > threshold and n - starts[-1] >= min_frames:
+            starts.append(n)
+    total = facts["帧数"] or len(scores)
+    shots = []
+    for index, start in enumerate(starts):
+        end = (starts[index + 1] if index + 1 < len(starts) else total) - 1
+        shots.append({"镜": index + 1, "起始帧": start, "结束帧": end, "起始秒": round(start / float(fps), 3),
+                      "时长秒": round((end - start + 1) / float(fps), 3), "切点分数": round(scores[start], 3) if start else None})
+    data = {"输入": source, "帧数": total, "帧率": facts["帧率分数"], "阈值": threshold, "最短镜头秒": min_shot, "镜头数": len(shots), "镜头": shots}
+    lines = [f"{source.name}：{total} 帧，{facts['帧率分数']} 帧每秒，检测到 {len(shots)} 个镜头（阈值 {threshold}，最短 {min_shot} 秒）"]
+    lines += [f"  镜{s['镜']:02d} 帧 {s['起始帧']}-{s['结束帧']}，{s['起始秒']:.3f} 秒起，{s['时长秒']:.3f} 秒" for s in shots]
+
+    if sheet_out:
+        # 每个镜头取开头、中段、结尾 3 帧，离切点各 2 帧；竖屏每行放 2 个镜头，横屏每行 1 个
+        thumb_h = 320
+        thumb_w = max(2, round(facts["宽"] * thumb_h / facts["高"] / 2) * 2)
+        picks = []
+        for s in shots:
+            a, b = s["起始帧"], s["结束帧"]
+            picks.append(sorted({min(a + 2, b), (a + b) // 2, max(b - 2, a)}))
+        wanted = sorted({n for trio in picks for n in trio})
+        raw = dict(zip(wanted, _grab_frames(source, wanted, thumb_w, thumb_h)))
+        per_row = 2 if facts["高"] >= facts["宽"] else 1
+        gap, label_h = 8, 26
+        group_w = 3 * thumb_w + 2 * gap
+        width = per_row * group_w + (per_row + 1) * gap * 2
+        rows = -(-len(shots) // per_row)
+        height = rows * (thumb_h + label_h + gap * 2) + gap
+        canvas = images.Image.new("RGB", (width, height), (128, 128, 128))
+        draw = images.ImageDraw.Draw(canvas)
+        font = images._find_font(None, 18, need_cjk=False)
+        for i, (s, trio) in enumerate(zip(shots, picks)):
+            r, c = divmod(i, per_row)
+            x0 = gap * 2 + c * (group_w + gap * 2)
+            y0 = gap + r * (thumb_h + label_h + gap * 2)
+            draw.text((x0, y0 + 2), f"S{s['镜']:02d}  {s['起始秒']:.2f}s  {s['时长秒']:.2f}s", fill=(255, 255, 255), font=font)
+            for k, n in enumerate(trio):
+                tile = images.Image.frombytes("RGB", (thumb_w, thumb_h), raw[n])
+                canvas.paste(tile, (x0 + k * (thumb_w + gap), y0 + label_h))
+        images._write(canvas, sheet_out)
+        data["总览图"] = sheet_out
+        lines.append(f"总览图：每个镜头一组 3 帧（开头、中段、结尾），组上方标注镜号、起始秒和时长，已写出 {sheet_out}")
+    return data, lines
+
+
 # ---------- 音频 ----------
 
 
