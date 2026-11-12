@@ -1,0 +1,285 @@
+"""视频和音频处理，底层调用 ffmpeg 和 ffprobe。
+
+裁切和拼接都重新编码，保证按帧精确。写出后用 ffprobe 重新数帧或测时长，核验结果与预期一致才算成功。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from fractions import Fraction
+from pathlib import Path
+
+from .errors import EnvError, StateError, UsageError
+from .outputs import TempOutput, require_input, require_new_output
+
+VIDEO_EXT = {".mp4", ".mov", ".mkv"}
+AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a"}
+VIDEO_CODEC = ["-c:v", "libx264", "-crf", "12", "-preset", "medium", "-pix_fmt", "yuv420p"]
+AUDIO_CODEC = ["-c:a", "aac", "-b:a", "192k"]
+
+
+def _tool(name: str) -> str:
+    path = shutil.which(name)
+    if not path:
+        raise EnvError(f"找不到 {name}。请先安装 FFmpeg 并加入 PATH")
+    return path
+
+
+def _run(args: list[str], stage: str) -> tuple[str, str]:
+    """运行外部命令，返回标准输出和错误输出。失败时带上错误输出的最后几行。"""
+    completed = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if completed.returncode != 0:
+        tail = "\n".join(completed.stderr.strip().splitlines()[-6:])
+        raise StateError(f"{stage}失败：{tail or '没有错误输出'}")
+    return completed.stdout, completed.stderr
+
+
+def probe(path: Path, count_frames: bool = False) -> dict:
+    """读取媒体信息。count_frames 为真时逐帧解码计数，结果准确但较慢。"""
+    args = [_tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_format", "-show_streams"]
+    if count_frames:
+        args += ["-count_frames"]
+    stdout, _ = _run(args + [str(path)], f"读取 {path.name} 的信息")
+    try:
+        return json.loads(stdout)
+    except json.JSONDecodeError as error:
+        raise StateError(f"ffprobe 返回的 {path.name} 信息无法解析") from error
+
+
+def _video_stream(info: dict) -> dict | None:
+    return next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), None)
+
+
+def _audio_stream(info: dict) -> dict | None:
+    return next((s for s in info.get("streams", []) if s.get("codec_type") == "audio"), None)
+
+
+def video_facts(path: Path) -> dict:
+    info = probe(path, count_frames=True)
+    video = _video_stream(info)
+    if video is None:
+        raise StateError(f"{path.name} 里没有视频流")
+    fps = Fraction(video.get("r_frame_rate", "0/1"))
+    frames = int(video.get("nb_read_frames") or video.get("nb_frames") or 0)
+    audio = _audio_stream(info)
+    return {
+        "宽": int(video["width"]),
+        "高": int(video["height"]),
+        "帧率": float(fps) if fps else 0.0,
+        "帧率分数": str(fps),
+        "帧数": frames,
+        "时长": round(float(info.get("format", {}).get("duration", 0)), 3),
+        "视频编码": video.get("codec_name"),
+        "音轨": None if audio is None else {
+            "编码": audio.get("codec_name"),
+            "采样率": int(audio.get("sample_rate", 0)),
+            "声道": int(audio.get("channels", 0)),
+            # 部分容器不记录音轨自己的时长，此时为 None
+            "时长": None if audio.get("duration") is None else round(float(audio["duration"]), 3),
+        },
+    }
+
+
+def video_info(input_path: str) -> tuple[dict, list[str]]:
+    facts = video_facts(require_input(input_path, "视频"))
+    audio = facts["音轨"]
+    lines = [
+        f"{facts['宽']}x{facts['高']}，{facts['帧率分数']} 帧每秒，{facts['帧数']} 帧，{facts['时长']} 秒，编码 {facts['视频编码']}",
+        "音轨：无" if audio is None else f"音轨：{audio['编码']}，{audio['采样率']} Hz，{audio['声道']} 声道",
+    ]
+    return facts, lines
+
+
+def trim(input_path: str, output: str, start: int, end: int, dry_run: bool) -> tuple[dict, list[str]]:
+    """按帧号裁切，起止帧都包含在内。画面和声音一起裁，重新编码保证按帧精确。"""
+    if start < 0 or end < start:
+        raise UsageError("帧号不合规：--start-frame 不能小于 0，--end-frame 不能小于 --start-frame")
+    out = require_new_output(output, VIDEO_EXT)
+    source = require_input(input_path, "视频")
+    facts = video_facts(source)
+    if end >= facts["帧数"]:
+        raise StateError(f"--end-frame {end} 超出视频范围，视频共 {facts['帧数']} 帧，帧号从 0 到 {facts['帧数'] - 1}")
+    fps = Fraction(facts["帧率分数"])
+    keep = end - start + 1
+    begin_s, end_s = float(start / fps), float((end + 1) / fps)
+    data = {"来源": facts, "保留帧": f"{start}-{end}", "保留帧数": keep, "保留秒数": round(keep / float(fps), 3), "输出": out}
+    lines = [f"保留第 {start} 到 {end} 帧，共 {keep} 帧，{data['保留秒数']} 秒，对应 {begin_s:.3f} 到 {end_s:.3f} 秒"]
+    if dry_run:
+        return data, lines
+    args = [_tool("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(source),
+            "-vf", f"trim=start_frame={start}:end_frame={end + 1},setpts=PTS-STARTPTS"]
+    if facts["音轨"]:
+        args += ["-af", f"atrim=start={begin_s:.6f}:end={end_s:.6f},asetpts=PTS-STARTPTS", *AUDIO_CODEC]
+    temp = TempOutput(out)
+    try:
+        _run(args + VIDEO_CODEC + [str(temp.path)], "裁切视频")
+        written = video_facts(temp.path)
+        if written["帧数"] != keep:
+            raise StateError(f"核验不通过：输出 {written['帧数']} 帧，应为 {keep} 帧，没有写出结果")
+        temp.commit()
+    finally:
+        temp.discard()
+    lines.append(f"核验通过：输出 {keep} 帧")
+    return data, lines
+
+
+def concat(inputs: list[str], output: str, dry_run: bool) -> tuple[dict, list[str]]:
+    """按顺序拼接。各段宽高和帧率必须相同，音轨要么都有要么都没有。"""
+    if len(inputs) < 2:
+        raise UsageError("拼接至少需要 2 段视频，用 --input 按顺序重复给出")
+    out = require_new_output(output, VIDEO_EXT)
+    sources = [require_input(p, f"第 {i + 1} 段视频") for i, p in enumerate(inputs)]
+    facts = [video_facts(p) for p in sources]
+    first = facts[0]
+    for index, item in enumerate(facts[1:], start=2):
+        if (item["宽"], item["高"], item["帧率分数"]) != (first["宽"], first["高"], first["帧率分数"]):
+            raise StateError(
+                f"第 {index} 段是 {item['宽']}x{item['高']}、{item['帧率分数']} 帧每秒，"
+                f"与第 1 段的 {first['宽']}x{first['高']}、{first['帧率分数']} 不同，先用 image 或其他方式统一后再拼接"
+            )
+    with_audio = [item["音轨"] is not None for item in facts]
+    if any(with_audio) and not all(with_audio):
+        missing = [str(i + 1) for i, has in enumerate(with_audio) if not has]
+        raise StateError(f"第 {'、'.join(missing)} 段没有音轨，其余段有。音轨要么都有要么都没有")
+    total = sum(item["帧数"] for item in facts)
+    audio = all(with_audio)
+    fps = Fraction(first["帧率分数"])
+
+    # 每段的声音按该段画面长度补静音或截掉多余部分，避免某段音画长度不一致导致后面各段错位
+    seconds = [item["帧数"] / fps for item in facts]
+    adjusted = []
+    if audio:
+        for index, (item, length) in enumerate(zip(facts, seconds), start=1):
+            audio_len = item["音轨"]["时长"]
+            if audio_len is not None and abs(audio_len - float(length)) > float(1 / fps):
+                adjusted.append(f"第 {index} 段声音 {audio_len} 秒、画面 {float(length):.3f} 秒")
+    data = {"段数": len(sources), "各段帧数": [item["帧数"] for item in facts], "合计帧数": total, "有音轨": audio,
+            "按画面长度对齐声音的段": adjusted, "输出": out}
+    lines = [f"按顺序拼接 {len(sources)} 段，合计 {total} 帧，{'带' if audio else '不带'}音轨"]
+    if adjusted:
+        lines.append("以下段的声音与画面长度相差超过 1 帧，已按画面长度补静音或截掉多余部分：" + "；".join(adjusted))
+    if dry_run:
+        return data, lines
+    args = [_tool("ffmpeg"), "-nostdin", "-loglevel", "error", "-y"]
+    for path in sources:
+        args += ["-i", str(path)]
+    parts, streams = [], ""
+    for i, length in enumerate(seconds):
+        if audio:
+            parts.append(f"[{i}:a:0]apad,atrim=end={float(length):.6f},asetpts=PTS-STARTPTS[a{i}]")
+        streams += f"[{i}:v:0]" + (f"[a{i}]" if audio else "")
+    graph = ";".join(parts + [f"{streams}concat=n={len(sources)}:v=1:a={1 if audio else 0}[v]" + ("[a]" if audio else "")])
+    args += ["-filter_complex", graph, "-map", "[v]"] + (["-map", "[a]", *AUDIO_CODEC] if audio else [])
+    temp = TempOutput(out)
+    try:
+        _run(args + VIDEO_CODEC + [str(temp.path)], "拼接视频")
+        written = video_facts(temp.path)
+        if written["帧数"] != total:
+            raise StateError(f"核验不通过：输出 {written['帧数']} 帧，应为 {total} 帧，没有写出结果")
+        expected = float(total / fps)
+        audio_len = (written["音轨"] or {}).get("时长")
+        # 声音编码会带来几十毫秒的首尾填充，容差取 0.1 秒
+        if audio and audio_len is not None and abs(audio_len - expected) > 0.1:
+            raise StateError(f"核验不通过：输出声音 {audio_len} 秒，画面 {expected:.3f} 秒，没有写出结果")
+        temp.commit()
+    finally:
+        temp.discard()
+    lines.append(f"核验通过：输出 {total} 帧" + ("，声音与画面等长" if audio else ""))
+    return data, lines
+
+
+# ---------- 音频 ----------
+
+
+def _loudness(path: Path) -> dict:
+    """用 loudnorm 的测量模式读响度，单位 LUFS。"""
+    _, report = _run([_tool("ffmpeg"), "-nostdin", "-hide_banner", "-i", str(path),
+                      "-af", "loudnorm=print_format=json", "-f", "null", "-"], f"测量 {path.name} 的响度")
+    # loudnorm 的测量结果打印在错误输出里
+    match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", report, re.S)
+    if not match:
+        raise StateError(f"没能从 ffmpeg 输出里读到 {path.name} 的响度")
+    values = json.loads(match.group(0))
+    return {"综合响度": float(values["input_i"]), "真峰值": float(values["input_tp"])}
+
+
+def audio_facts(path: Path) -> dict:
+    info = probe(path)
+    audio = _audio_stream(info)
+    if audio is None:
+        raise StateError(f"{path.name} 里没有音轨")
+    return {
+        "时长": round(float(info.get("format", {}).get("duration", 0)), 3),
+        "编码": audio.get("codec_name"),
+        "采样率": int(audio.get("sample_rate", 0)),
+        "声道": int(audio.get("channels", 0)),
+    }
+
+
+def audio_info(input_path: str) -> tuple[dict, list[str]]:
+    path = require_input(input_path, "音频")
+    facts = audio_facts(path)
+    facts.update(_loudness(path))
+    lines = [f"{facts['时长']} 秒，{facts['编码']}，{facts['采样率']} Hz，{facts['声道']} 声道，综合响度 {facts['综合响度']} LUFS，真峰值 {facts['真峰值']} dBTP"]
+    return facts, lines
+
+
+def _codec_for(path: Path) -> list[str]:
+    return {".wav": ["-c:a", "pcm_s16le"], ".flac": ["-c:a", "flac"], ".mp3": ["-c:a", "libmp3lame", "-q:a", "2"],
+            ".m4a": AUDIO_CODEC}[path.suffix.lower()]
+
+
+def cut(input_path: str, output: str, start: float, duration: float, dry_run: bool) -> tuple[dict, list[str]]:
+    if start < 0 or duration <= 0:
+        raise UsageError("--start 不能小于 0，--duration 必须大于 0")
+    out = require_new_output(output, AUDIO_EXT)
+    source = require_input(input_path, "音频")
+    facts = audio_facts(source)
+    if start + duration > facts["时长"] + 0.001:
+        raise StateError(f"截取到 {start + duration:.3f} 秒，超出音频长度 {facts['时长']} 秒")
+    data = {"来源": facts, "起点": start, "长度": duration, "输出": out}
+    lines = [f"截取 {start:.3f} 到 {start + duration:.3f} 秒，共 {duration:.3f} 秒"]
+    if dry_run:
+        return data, lines
+    temp = TempOutput(out)
+    try:
+        _run([_tool("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(source), "-vn",
+              "-af", f"atrim=start={start:.6f}:duration={duration:.6f},asetpts=PTS-STARTPTS",
+              *_codec_for(out), str(temp.path)], "截取音频")
+        written = audio_facts(temp.path)
+        if abs(written["时长"] - duration) > 0.05:
+            raise StateError(f"核验不通过：输出 {written['时长']} 秒，应为 {duration:.3f} 秒，没有写出结果")
+        temp.commit()
+    finally:
+        temp.discard()
+    lines.append(f"核验通过：输出 {written['时长']} 秒")
+    return data, lines
+
+
+def loudnorm(input_path: str, output: str, target: float, dry_run: bool) -> tuple[dict, list[str]]:
+    if not -40 <= target <= -5:
+        raise UsageError("--target 必须在 -40 到 -5 LUFS 之间")
+    out = require_new_output(output, AUDIO_EXT)
+    source = require_input(input_path, "音频")
+    before = _loudness(source)
+    data = {"目标响度": target, "处理前": before, "输出": out}
+    lines = [f"处理前综合响度 {before['综合响度']} LUFS，目标 {target} LUFS"]
+    if dry_run:
+        return data, lines
+    temp = TempOutput(out)
+    try:
+        _run([_tool("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(source), "-vn",
+              "-af", f"loudnorm=I={target}:TP=-1.5:LRA=11", "-ar", str(audio_facts(source)["采样率"]),
+              *_codec_for(out), str(temp.path)], "统一响度")
+        after = _loudness(temp.path)
+        temp.commit()
+    finally:
+        temp.discard()
+    data["处理后"] = after
+    lines.append(f"处理后综合响度 {after['综合响度']} LUFS")
+    if abs(after["综合响度"] - target) > 1.5:
+        lines.append("说明：处理后与目标相差超过 1.5 LUFS，常见于很短或很安静的音频")
+    return data, lines
