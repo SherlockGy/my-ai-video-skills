@@ -217,7 +217,7 @@ def _grab_frames(path: Path, numbers: list[int], width: int, height: int) -> lis
     """按帧号取出若干帧，缩放后以 RGB 原始像素从管道读回，不落临时图片。"""
     select = "+".join(f"eq(n\\,{n})" for n in numbers)
     args = [_tool("ffmpeg"), "-nostdin", "-loglevel", "error", "-i", str(path), "-an",
-            "-vf", f"select='{select}',scale={width}:{height}", "-vsync", "0", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+            "-vf", f"select='{select}',scale={width}:{height}", "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     completed = subprocess.run(args, capture_output=True)
     if completed.returncode != 0:
         raise StateError(f"抽帧失败：{completed.stderr.decode('utf-8', 'replace').strip()[-300:]}")
