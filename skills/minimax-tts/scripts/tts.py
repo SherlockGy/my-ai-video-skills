@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import shlex
 import sys
 import tempfile
 import time
@@ -65,7 +66,8 @@ KEY_HELP = """没有找到 MiniMax 密钥。配置方法：
    - macOS（zsh）：在 ~/.zshrc 末尾加一行 export MINIMAX_API_KEY="你的密钥"，然后执行 source ~/.zshrc
    - Windows：在终端执行 setx MINIMAX_API_KEY "你的密钥"。本工具会直接读取用户级环境变量，不用重启终端
 3. 可选：MINIMAX_API_BASE 指定接口地址，默认 https://api.minimax.cn。华北地区可用 https://api-bj.minimaxi.com
-4. 密钥只放在环境变量里，不要写进仓库文件"""
+4. 也支持用户已有的 ~/.config/minimax/.env（MINIMAX_API_KEY=...）；按上述环境变量优先读取
+   配置文件保存在用户目录，macOS 建议权限 600。不要把真实密钥写进仓库、命令或回复"""
 
 
 class TtsError(Exception):
@@ -93,21 +95,48 @@ class EnvError(TtsError):
 # ---------- 配置与传输 ----------
 
 
+def read_local_setting(name: str) -> str | None:
+    """读取固定用户配置文件的单行字面值，不执行 shell、不展开变量。"""
+    if name not in {"MINIMAX_API_KEY", "MINIMAX_API_BASE"}:
+        return None
+    path = Path.home() / ".config" / "minimax" / ".env"
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError):
+        raise EnvError("无法读取 ~/.config/minimax/.env，请检查文件权限和 UTF-8 编码") from None
+    result = None
+    for line in lines:
+        match = re.match(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z_0-9]*)\s*=\s*(.*)$", line)
+        if not match or match[1] != name:
+            continue
+        try:
+            values = shlex.split(match[2], comments=True, posix=True)
+        except ValueError:
+            raise EnvError("~/.config/minimax/.env 配置格式错误：请使用单行字面值") from None
+        if len(values) > 1:
+            raise EnvError("~/.config/minimax/.env 配置格式错误：包含空格的值需要引号")
+        result = values[0].strip() if values else None
+    return result or None
+
+
 def read_setting(name: str) -> str | None:
-    """依次读进程环境变量、Windows 用户级环境变量（setx 后无需重启）。"""
-    value = os.environ.get(name)
+    """进程环境 > Windows 用户环境 > ~/.config/minimax/.env。"""
+    value = os.environ.get(name, "").strip()
     if value:
-        return value.strip()
+        return value
     if sys.platform == "win32":
         try:
             import winreg
 
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-                value = winreg.QueryValueEx(key, name)[0]
-                return str(value).strip() or None
+                value = str(winreg.QueryValueEx(key, name)[0]).strip()
+                if value:
+                    return value
         except OSError:
-            return None
-    return None
+            pass
+    return read_local_setting(name)
 
 
 def require_key() -> str:
@@ -417,7 +446,7 @@ def _common(p, dry=True):
 
 
 def build_parser():
-    root = Parser(prog=PROG, description="MiniMax 语音合成：单句、按行批量、查询音色。需要环境变量 MINIMAX_API_KEY。")
+    root = Parser(prog=PROG, description="MiniMax 语音合成：单句、按行批量、查询音色。需要 MINIMAX_API_KEY（环境变量或 ~/.config/minimax/.env）。")
     root.add_argument("-h", "--help", action=Flag, dest="help", help="显示用法")
     root.add_argument("--version", action=Flag, dest="show_version", help="显示版本")
     sub = root.add_subparsers(dest="cmd", metavar="命令", parser_class=Parser)

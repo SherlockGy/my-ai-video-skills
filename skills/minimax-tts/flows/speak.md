@@ -4,15 +4,16 @@
 
 ## 1. 前置条件：密钥
 
-命令从环境变量 `MINIMAX_API_KEY` 读取密钥。Windows 上也会读取用 `setx` 设置的用户级环境变量，设置后不用重启终端。
+读取顺序：进程环境变量 `MINIMAX_API_KEY` → Windows 用户级环境变量（`setx`）→ `~/.config/minimax/.env`。已有本地配置文件可直接使用，无需重新配置或复制密钥。配置支持单行 `KEY=value`、引号、`export` 和注释，不执行 shell 或展开变量。
 
-缺少密钥时，命令报环境缺失、退出码 4，并打印配置方法。此时把这段配置方法转告用户，等用户配置好后再执行：
+以上来源都缺少密钥时，命令报环境缺失、退出码 4，并打印配置方法。此时把这段配置方法转告用户，等用户配置好后再执行：
 
 1. 在 MiniMax 开放平台「账户管理 > 接口密钥」创建密钥：https://platform.minimax.cn/user-center/basic-information/interface-key
 2. 设为环境变量 `MINIMAX_API_KEY`：
    - macOS（zsh）：在 `~/.zshrc` 末尾加一行 `export MINIMAX_API_KEY="你的密钥"`，然后执行 `source ~/.zshrc`。
    - Windows：在终端执行 `setx MINIMAX_API_KEY "你的密钥"`。
-3. 可选：用 `MINIMAX_API_BASE` 指定接口地址，默认 `https://api.minimax.cn`。
+3. 也可由用户在 `~/.config/minimax/.env` 配置 `MINIMAX_API_KEY`（不要提交到仓库；macOS 建议权限 `600`）。
+4. 可选：用 `MINIMAX_API_BASE` 指定接口地址，默认 `https://api.minimax.cn`。
 
 不要替用户设置密钥，也不要让用户把密钥贴进对话。
 
