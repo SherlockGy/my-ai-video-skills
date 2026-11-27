@@ -45,10 +45,11 @@
      ffmpeg -hide_banner -i {响度统一.wav} -af "ebur128=peak=true,silencedetect=noise=-42dB:d=0.35" -f null -
      ```
    - 查硬削波须在 `{干声.wav}` 或 `{终混未定标.wav}` 上执行，因为降电平后真峰值低于上限并不代表原波形没有已发生的平顶削波。
-   - 没有专用削波检测工具时，先用 `ffmpeg` 的 `astats` 初筛满幅峰值与连续平顶指标（`Peak level dB` 接近 `0 dB` 且 `Flat factor` 或 `Peak count` 明显偏高时，提示用户人工试听或放大波形复核）：
+   - 没有专用削波检测工具时，先用 `ffmpeg` 的 `astats` 做正向初筛（`Peak level dB` 接近 `0 dB`，或 `Flat factor` 大于 `0`、`Peak count` 异常偏高时，提示用户人工试听或放大波形复核）：
      ```bash
      ffmpeg -hide_banner -i {干声.wav} -af "astats=metadata=0:reset=0" -f null -
      ```
+   - 该初筛仅作命中告警，未命中不能证明无历史削波，经过重采样、滤波或有损编码后的疑似破音仍以人耳复核为准。
 
 ## 第 2 步：句间留白拼装与后期精准卡点
 
