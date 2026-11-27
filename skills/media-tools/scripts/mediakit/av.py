@@ -385,34 +385,51 @@ def loudnorm(input_path: str, output: str, target: float, dry_run: bool) -> tupl
     before_raw = _loudness(source, target=target)
     before = _public_loudness(before_raw)
     measured = before_raw["_measured"]
-    # 实测值全部为有限数值时启用 EBU R128 二遍线性标准化，避免单遍动态抽吸与响度漂移
+    # 实测值全部为有限数值时优先尝试 EBU R128 二遍线性标准化，实际模式以第二遍 FFmpeg 报告为准
     use_two_pass = all(
         not (str(measured[k]).lower() in ("-inf", "inf", "nan"))
         for k in ("I", "TP", "LRA", "thresh", "offset")
     )
-    data = {"目标响度": target, "模式": "二遍线性" if use_two_pass else "单遍动态", "处理前": before, "输出": out}
-    lines = [f"处理前综合响度 {before['综合响度']} LUFS，目标 {target} LUFS（{data['模式']}）"]
+    planned_mode = "二遍线性（优先尝试）" if use_two_pass else "单遍动态"
+    data = {"目标响度": target, "模式": planned_mode, "处理前": before, "输出": out}
+    lines = [f"处理前综合响度 {before['综合响度']} LUFS，目标 {target} LUFS（{planned_mode}）"]
     if dry_run:
         return data, lines
     if use_two_pass:
         af_str = (
-            f"loudnorm=I={target}:TP=-1.5:LRA=11:linear=true:"
+            f"loudnorm=I={target}:TP=-1.5:LRA=11:linear=true:print_format=json:"
             f"measured_I={measured['I']}:measured_TP={measured['TP']}:"
             f"measured_LRA={measured['LRA']}:measured_thresh={measured['thresh']}:offset={measured['offset']}"
         )
     else:
-        af_str = f"loudnorm=I={target}:TP=-1.5:LRA=11"
+        af_str = f"loudnorm=I={target}:TP=-1.5:LRA=11:print_format=json"
     temp = TempOutput(out)
     try:
-        _run([_tool("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(source), "-vn",
-              "-af", af_str, "-ar", str(audio_facts(source)["采样率"]),
-              *_codec_for(out), str(temp.path)], "统一响度")
+        _, report = _run([_tool("ffmpeg"), "-nostdin", "-hide_banner", "-y", "-i", str(source), "-vn",
+                          "-af", af_str, "-ar", str(audio_facts(source)["采样率"]),
+                          *_codec_for(out), str(temp.path)], "统一响度")
+        match = re.search(r"\{[^{}]*\"normalization_type\"[^{}]*\}", report, re.S)
+        norm_type = json.loads(match.group(0)).get("normalization_type", "").lower() if match else ""
+        if use_two_pass:
+            if norm_type == "linear":
+                actual_mode = "二遍线性"
+            elif norm_type == "dynamic":
+                actual_mode = "二遍动态（真峰值或动态范围受限回退）"
+            else:
+                actual_mode = "二遍（未读到实际模式）"
+        else:
+            actual_mode = "单遍动态"
         after = _public_loudness(_loudness(temp.path))
         temp.commit()
     finally:
         temp.discard()
+    data["模式"] = actual_mode
+    data["FFmpeg实际模式"] = norm_type or None
     data["处理后"] = after
-    lines.append(f"处理后综合响度 {after['综合响度']} LUFS，真峰值 {after['真峰值']} dBTP")
+    lines = [
+        f"处理前综合响度 {before['综合响度']} LUFS，目标 {target} LUFS（实际：{actual_mode}）",
+        f"处理后综合响度 {after['综合响度']} LUFS，真峰值 {after['真峰值']} dBTP",
+    ]
     if abs(after["综合响度"] - target) > 1.5:
         lines.append("说明：处理后与目标相差超过 1.5 LUFS，常见于极短或极安静的音频")
     return data, lines

@@ -8,7 +8,8 @@
 
 - 输出视频必须是还不存在的 `.mp4`、`.mov` 或 `.mkv` 文件；图片类输出（`--sheet`、`video frames --output`）按图片扩展名规则。
 - 写文件的命令都可以加 `--dry-run` 先检查。加 `--json` 输出固定结构。
-- 交付级命令（`trim`、`concat`）重新编码（H.264 CRF 12 + AAC 192k）并逐帧核验帧数；审片与体检级命令（`review-clip`、`frames`、`audit`）采用快速定位与压缩包头读取，适合高频自检。
+- 交付级命令：`trim`、`concat` 走 H.264 CRF 12 + AAC 192k 重编并逐帧核验帧数；`deliver` 按合规预设控制码率上限、固定 GOP、`bt709`、`yuv420p` 与 `+faststart`。
+- 审片与体检级命令（`review-clip`、`frames`、`audit`、`diff`）采用快速定位、流式解码或压缩包头读取，适合高频自检。
 - 结果先写在临时位置，核验通过才移到输出位置；不一致时不写出结果并报错。
 - 帧号从 0 起。
 
@@ -29,12 +30,13 @@
 
 ## 代码视频与成片交付自检闭环
 
-制作代码渲染视频、AI 视频或剪辑成片后，按以下四步闭环核验，不凭静态图下结论：
+制作代码渲染视频、AI 视频或剪辑成片后，按以下五步闭环核验，不凭静态图下结论：
 
-1. 先跑 `video audit --sheet {联络表.png}`，一站排查滑窗码率暴涨、长 GOP、播放兼容隐患（非 `yuv420p`、未 `faststart`、VFR）、整屏真死帧、黑白闪与音轨响度/真峰值异常。
+1. 先跑 `video audit --sheet {联络表.png}`，一站排查滑窗码率暴涨、长 GOP、播放兼容隐患（非 `yuv420p`、未 `faststart`、VFR）、整屏真死帧、黑白闪与音轨响度/真峰值异常；若发现码率暴涨或兼容告警，直接用 `video deliver` 合规重编。
 2. 对转场、高潮与告警区间，用 `video review-clip --spans ... --burn-tc` 批量切出带绝对时码的轻量 720p@30fps 审片视频。
 3. 用多模态读文件工具亲自观看并收听审片片段，对照左上角 `HH:MM:SS.mmm` 核验节奏与动效。
 4. 发现某秒疑似位置跳变时，用 `video frames --cut-at {秒} --output {对照图.png}` 核验真实相邻两帧的变化集中区与差异热图。
+5. 局部修改重渲后，用 `video diff` 与 `audio diff` 核对新旧两版，确认仅改动预期时段、未引起其余片段偏移。
 
 ## video info
 
@@ -78,7 +80,8 @@ uv run {scripts}/media.py video cuts --input {视频} [--threshold 0.25] [--min-
 ```
 
 - 画面变化分数超过 `--threshold`、且距上一个切点不少于 `--min-shot` 秒的帧，算作新镜头的第一帧。
-- 硬切通常在 0.3 以上；淡入淡出类渐变分数较低，需对照总览图确认。
+- 硬切通常在 0.3 以上，淡入淡出类渐变分数较低，需对照总览图确认。
+- 漏检硬切时调低 `--threshold`，闪光或快运镜被误判时调高 `--threshold` 或增大 `--min-shot`。
 - `--sheet` 写出镜头总览图（每镜头开头、中段、结尾 3 帧），不给 `--sheet` 时不写任何文件。
 
 ## video review-clip
@@ -174,4 +177,5 @@ uv run {scripts}/media.py video deliver --seq-dir {帧目录} --fps {帧率} --o
 | `2pass` | 两遍 H.264 High 目标平均码率（`--bitrate`，默认 `8.0` Mbps，VBV 1.5x 上限）、`yuv420p`、`+faststart`、AAC 256k |
 | `prores` | ProRes 422 HQ（`yuv422p10le` + `pcm_s24le`），输出扩展名须为 `.mov` |
 
-- 落盘前自动核验像素格式、`faststart`、序列帧总帧数及实测峰值码率与最大 GOP；序列帧配音模式在编码前先校验音画时长差（超过 `0.5s` 前置拒绝），并按画面精确时长对齐音轨防止末帧被截断。
+- 落盘前自动核验像素格式、`faststart`、序列帧总帧数及实测峰值码率与最大 GOP；H.264 预设的 Level 会随实际分辨率与帧率自动抬升至最低合规值。
+- 序列帧配音模式在编码前先校验音画时长差（超过 `0.5s` 前置拒绝），并按画面精确时长对齐音轨防止末帧被截断。

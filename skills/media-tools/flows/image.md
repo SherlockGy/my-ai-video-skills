@@ -5,9 +5,9 @@
 通用规则：
 
 - 输出必须是还不存在的文件，所在目录必须已存在。已存在时命令拒绝执行，换一个文件名。
-- 结果先存进临时文件，保存成功后才放到输出位置，失败时不留下半成品。`image split` 全部格子都存成功后才一起放进输出目录。
+- 结果先存进临时文件，保存成功后才放到输出位置，失败时不留下半成品。批量命令（`image split`、`image split-sprites`）全部结果存成功后才一起放进输出目录。
 - 坐标原点在左上角，范围写成 `x,y,宽,高`，单位是像素。范围超出图片时命令拒绝，不自动截断。`--gap`、`--margin` 不能为负。
-- 每条命令都可以先加 `--dry-run`，只检查参数和输入、显示将要做什么，不写文件。
+- 写文件的命令都可以先加 `--dry-run`，只检查参数和输入、显示将要做什么，不写文件；只读命令（`image inspect`、`image check-seq`）不支持 `--dry-run`。
 - 加 `--json` 输出固定结构，供程序读取。
 - 退出码：0 成功，2 参数错误，3 输入或核验不满足，4 环境缺失。
 
@@ -70,7 +70,7 @@ uv run {scripts}/media.py image grid --input {图1} --input {图2} ... --output 
 几张图缩到同一高度后并排，用于对照查看，例如把视频抽帧与脸部定妆放在一起检查。
 
 ```bash
-uv run {scripts}/media.py image side --input {图1} --input {图2} ... --output {输出} [--height 1024] [--label {标签1} --label {标签2} ...] [--font {字体文件}]
+uv run {scripts}/media.py image side --input {图1} --input {图2} ... --output {输出} [--height 1024] [--gap 16] [--bg "#808080"] [--label {标签1} --label {标签2} ...] [--font {字体文件}]
 ```
 
 - 给 `--label` 时数量必须与图片数相同。标签颜色随底色自动取黑或白。

@@ -591,7 +591,36 @@ class AvTests(Base):
         self.fails(3, "audio", "cut", "--input", str(audio), "--output", str(self.tmp / "d.wav"), "--start", "3", "--duration", "2")
         code, data = call_json("audio", "loudnorm", "--input", str(audio), "--output", str(self.tmp / "n.wav"), "--target", "-20")
         self.assertEqual(code, 0, data)
+        self.assertIn(data["data"]["FFmpeg实际模式"], ("linear", "dynamic"))
         self.assertLess(abs(data["data"]["处理后"]["综合响度"] - (-20)), 2.0)
+
+        # 1. 有正常动态起伏且真峰值余量充足的音频：第二遍必须真实走 linear 模式并如实报「二遍线性」
+        sr = 48000
+        t5 = np.arange(sr * 5, dtype=np.float32) / sr
+        dyn = np.where(t5 < 2.5, 0.12, 0.25).astype(np.float32) * np.sin(2 * np.pi * 440 * t5).astype(np.float32)
+        dyn_in = self.tmp / "dyn_linear.wav"
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "-", "-c:a", "pcm_s16le", str(dyn_in)],
+            input=dyn.tobytes(), check=True,
+        )
+        code_lin, data_lin = call_json("audio", "loudnorm", "--input", str(dyn_in), "--output", str(self.tmp / "dyn_out.wav"), "--target", "-16")
+        self.assertEqual(code_lin, 0, data_lin)
+        self.assertEqual(data_lin["data"]["FFmpeg实际模式"], "linear")
+        self.assertEqual(data_lin["data"]["模式"], "二遍线性")
+
+        # 2. 高波峰低均响音频在目标 -16 LUFS 下触顶真峰值限制，FFmpeg 回退动态模式时必须如实报告，不得误报「二遍线性」
+        t = np.arange(sr * 4, dtype=np.float32) / sr
+        crest = (0.03 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+        crest[sr : sr + 480] = (0.95 * np.sin(2 * np.pi * 440 * t[:480])).astype(np.float32)
+        crest_in = self.tmp / "high_crest.wav"
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "-", "-c:a", "pcm_s16le", str(crest_in)],
+            input=crest.tobytes(), check=True,
+        )
+        code_fb, data_fb = call_json("audio", "loudnorm", "--input", str(crest_in), "--output", str(self.tmp / "crest_out.wav"), "--target", "-16")
+        self.assertEqual(code_fb, 0, data_fb)
+        self.assertEqual(data_fb["data"]["FFmpeg实际模式"], "dynamic")
+        self.assertIn("回退", data_fb["data"]["模式"])
         self.fails(2, "audio", "loudnorm", "--input", str(audio), "--output", str(self.tmp / "m.wav"), "--target", "0")
 
     def test_dry_run_av_writes_nothing(self):

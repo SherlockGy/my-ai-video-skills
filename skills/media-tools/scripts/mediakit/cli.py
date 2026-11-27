@@ -381,8 +381,8 @@ def _b_audit(p):
     opt(p, "--input", "视频文件")
     opt(p, "--sample-fps", "动态体检抽样帧率，0.5 到 15，默认 4.0", type=float)
     opt(p, "--roi", "动态检测相对关注区 x,y,w,h，默认 0,0.08,1,0.76（自动避开顶部与底部字幕区）")
-    opt(p, "--static-threshold", "帧间像素均差低于此值视为静止，默认 0.35", type=float)
-    opt(p, "--static-sec", "连续静止超过此秒数记为静止区间，默认 2.5", type=float)
+    opt(p, "--static-threshold", "低动态平静段判定阈值（帧间像素均差低于此值且有微动），默认 0.35", type=float)
+    opt(p, "--static-sec", "连续真死帧或低动态段超过此秒数记入区间，默认 2.5", type=float)
     opt(p, "--bitrate-window", "码率统计窗口秒数，默认 1.0", type=float)
     opt(p, "--bitrate-limit", "码率暴涨绝对告警阈值（Mbps），默认 25.0", type=float)
     opt(p, "--bitrate-spike-ratio", "码率暴涨相对均值倍数阈值（且 >=12Mbps 生效），默认 3.5", type=float)
@@ -497,7 +497,7 @@ def _b_loud(p):
     opt(p, "--target", "目标综合响度 LUFS，-40 到 -5，默认 -16", type=float)
 
 
-@command("audio loudnorm", "EBU R128 二遍线性统一到目标响度，报告处理前后的响度与真峰值", ("input", "output"))(_b_loud)
+@command("audio loudnorm", "EBU R128 统一到目标响度（优先二遍线性，如实报告实际执行模式及处理前后响度与真峰值）", ("input", "output"))(_b_loud)
 def _r_loud(a):
     from . import av
     return av.loudnorm(a.input, a.output, -16.0 if a.target is None else a.target, a.dry_run)
@@ -568,7 +568,7 @@ def _b_envelope(p):
     opt(p, "--output", "输出包络文件 .json 或 .npy")
     opt(p, "--fps", "目标视频帧率，1 到 120，默认 60", type=float)
     opt(p, "--frames", "可选：精确输出总帧数（>=1），不给则按音频时长与帧率计算", type=int)
-    opt(p, "--release", "指数衰减平滑系数，0 到 0.99，默认 0.85", type=float)
+    opt(p, "--release", "指数衰减平滑系数（以 60fps 为参考时间常数自动按 --fps 换算），0 到 0.99，默认 0.85", type=float)
 
 
 @command("audio envelope", "按目标帧率导出 4 通道归一化音频包络 [sub, transient, mid, high] 至 .json 或 .npy", ("input", "output"))(_b_envelope)
