@@ -1,15 +1,26 @@
 # 图片
 
-命令用 `uv run {scripts}/media.py image <命令> [参数]` 执行，`{scripts}` 指本 skill 的 `scripts` 目录。首次运行时 uv 会自动安装 Pillow 和 numpy。
+命令用 `uv run {scripts}/media.py image <命令> [参数]` 执行，`{scripts}` 为本 skill 根目录下的 `scripts` 目录（相对本文件为 `../scripts`，建议拼成绝对路径以便在任意工作目录运行）。首次运行时 uv 会自动安装 Pillow 和 numpy。
 
 通用规则：
 
 - 输出必须是还不存在的文件，所在目录必须已存在。已存在时命令拒绝执行，换一个文件名。
 - 结果先存进临时文件，保存成功后才放到输出位置，失败时不留下半成品。批量命令（`image split`、`image split-sprites`）全部结果存成功后才一起放进输出目录。
 - 坐标原点在左上角，范围写成 `x,y,宽,高`，单位是像素。范围超出图片时命令拒绝，不自动截断。`--gap`、`--margin` 不能为负。
-- 写文件的命令都可以先加 `--dry-run`，只检查参数和输入、显示将要做什么，不写文件；只读命令（`image inspect`、`image check-seq`）不支持 `--dry-run`。
+- 写文件的命令都可以先加 `--dry-run`，只检查参数和输入、显示将要做什么，不写文件。只读命令（`image inspect`、`image check-seq`）不支持 `--dry-run`。
 - 加 `--json` 输出固定结构，供程序读取。
 - 退出码：0 成功，2 参数错误，3 输入或核验不满足，4 环境缺失。
+
+## 常见节点主动自检闭环
+
+即使没有收到显式质检指令，走到以下任一节点时也应先按推荐顺序跑完体检，再进入下一步或交付：
+
+| 刚完成的节点 | 不查常踩的坑 | 推荐自检动作 |
+| --- | --- | --- |
+| 渲染完一批序列帧，准备压片 | 断渲缺帧、0 字节或截断 PNG/JPEG、分辨率不统一、隐性全黑帧 | 压片前先跑 `image check-seq --check-black`，拿到规范模板后再交 `video deliver --seq-dir` |
+| 局部修图、局部替换或重做格板其中一格 | 改动波及目标区域之外的脸部、背景或邻格像素 | 跑 `image diff --region {改动区}` 确认区域外逐像素一致，必要时出 `--heatmap` 或 `image side` 并排复核 |
+| 纯绿/品红/纯色底素材抠像或拆分精灵拼版 | 抠穿主体内部绿色区域、半透明边缘残绿/白边、四周留白不均或拆漏精灵 | 用 `image chroma-key` 去底（主体含亮绿时加 `--keep-interior`）→ `image split-sprites` 拆单张 → `image inspect` 查透明占比与主体 bbox，必要时 `image side` 并排目检 |
+| 准备把参考图、Logo 或关键帧交给视频模型或前端 UI | 尺寸不是 32 倍数被模型拒收或裁切、透明留白过大导致居中偏移、主色取偏 | 先跑 `image inspect` 核对 32 倍数、有效主体 bbox 与主色 HEX，按需用 `image crop` / `image fit` 规整 |
 
 ## 选命令
 
@@ -42,7 +53,7 @@ uv run {scripts}/media.py image crop --input {输入} --output {输出} --ratio 
 ```
 
 - 输出里会写出实际裁切范围，记下来便于复现。
-- 不知道坐标时，先用读图工具看图，按显示比例换算到原图像素，再裁；裁完看一眼输出确认。
+- 不知道坐标时，先用读图工具看图，按显示比例换算到原图像素再裁，裁完看一眼输出确认。
 
 ## image split
 
@@ -74,7 +85,7 @@ uv run {scripts}/media.py image side --input {图1} --input {图2} ... --output 
 ```
 
 - 给 `--label` 时数量必须与图片数相同。标签颜色随底色自动取黑或白。
-- 标签含中文时，命令自动找系统里的中文字体；找不到时报环境缺失，用 `--font` 指定字体文件。
+- 标签含中文时，命令自动查找系统中的中文字体，找不到时报环境缺失，此时用 `--font` 指定字体文件。
 - 这张图只用于查看，不要作为生成的参考输入。
 
 ## image diff
@@ -131,7 +142,7 @@ uv run {scripts}/media.py image fit --input {输入} --output {输出} --size {�
 | cover | 等比缩放到填满目标尺寸，居中裁掉多出的部分 |
 | stretch | 直接拉伸到目标尺寸，比例不同时会变形，命令会提示 |
 
-目标尺寸不是 32 的倍数时命令会提示，因为 MiniMax H3 要求宽高是 32 的倍数。
+目标尺寸不是 32 的倍数时命令会提示，因为部分视频与图像生成模型要求宽高为 32 的倍数。
 
 ## image inspect
 
@@ -165,9 +176,11 @@ uv run {scripts}/media.py image check-seq --in-dir {帧目录} [--pattern {模�
 uv run {scripts}/media.py image chroma-key --input {原图} --output {输出.png} [--key green|magenta|#RRGGBB] [--low {下阈值}] [--high {上阈值}] [--strong {强背景阈值}] [--edge-band 4] [--trim-pad {留白像素}] [--keep-interior]
 ```
 
-- 采用边界 4 连通漫水策略识别背景；`green` / `magenta` 模式默认同时穿透高纯度封闭绿幕孔洞（如提手镂空），主体内部有亮绿/亮品红元素需保留时加 `--keep-interior`。
-- `green` / `magenta` 模式自动执行边缘溢色钳制；`#RRGGBB` 纯色模式自动对半透明边缘执行背景色反混去白边/黑边。
-- 给 `--trim-pad` 时自动按有效透明通道紧致裁边并保留指定像素留白；输出必须为 `.png`、`.webp`、`.tif` 或 `.tiff`。
+- 采用边界 4 连通漫水策略识别背景。
+- `green` / `magenta` 模式默认同时穿透高纯度封闭绿幕孔洞（如提手镂空），主体内部有亮绿/亮品红元素需保留时加 `--keep-interior`。
+- `green` / `magenta` 模式自动执行边缘溢色钳制，`#RRGGBB` 纯色模式自动对半透明边缘执行背景色反混去白边/黑边。
+- 给 `--trim-pad` 时自动按有效透明通道紧致裁边并保留指定像素留白。
+- 输出必须为 `.png`、`.webp`、`.tif` 或 `.tiff`。
 
 ## image split-sprites
 
@@ -182,4 +195,5 @@ uv run {scripts}/media.py image split-sprites --input {透明拼版.png} --out-d
 ```
 
 - 输入必须已有透明背景（非透明原图先用 `image chroma-key` 去底）。
-- 按从上到下、从左到右自动聚类排序；给 `--names` 时名称数必须与检出精灵数严格一致，否则拒绝写出且不留任何文件。
+- 按从上到下、从左到右自动聚类排序。
+- 给 `--names` 时名称数必须与检出精灵数严格一致，否则拒绝写出且不留任何文件。

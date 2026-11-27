@@ -23,30 +23,28 @@
 
 ## 第 1 步：基础整理（全题材通用）
 
-优先调用 `$media-tools`（若当前环境已安装，可免去手写二遍响度统计逻辑）；若环境未安装 `$media-tools`，直接使用下方标准 `ffmpeg` 兜底命令。
+若当前环境已有现成的音频去静音、二遍响度统一或硬削波质检工具，可优先复用以省去手写二遍统计逻辑；无现成封装工具时直接使用下方标准 `ffmpeg` 命令。
 
 1. **采样率统一与头尾静音清理**：
    - MiniMax 接口最高输出 `44.1 kHz` 单声道，视频混音与成片交付标准为 `48 kHz`，拼接混音前建议统一到 `48 kHz`。
    - TTS 单句常带不等长的起尾静音，直接拼接会破坏节奏控制。
    - 裁剪头尾静音后须叠加微淡入淡出（约起音 `15ms`、落尾 `35ms`），防止硬切波形产生“咔哒”爆音。
-   - 优先路径：用 `$media-tools` 的 `audio trim-silence` 清理头尾静音。若需统一到 `48 kHz`，另做重采样；若需分别指定不对称的淡入/淡出时长，用下方 FFmpeg 命令。
-   - 无 `$media-tools` 兜底（只裁头尾静音并自动补起音 `15ms` 淡入、落尾 `35ms` 淡出，不破坏句内标点与 `<#x#>` 停顿）：
+   - 标准 `ffmpeg` 命令（只裁头尾静音并自动补起音 `15ms` 淡入、落尾 `35ms` 淡出，不破坏句内标点与 `<#x#>` 停顿）：
      ```bash
      ffmpeg -n -i {干声.wav} -af "areverse,silenceremove=start_periods=1:start_threshold=-45dB,afade=t=in:d=0.035,areverse,silenceremove=start_periods=1:start_threshold=-45dB,afade=t=in:d=0.015" -ar 48000 -ac 1 {去静音.wav}
      ```
 2. **逐句响度统一**：
    - 批量合成中，不同句子、尤其是部分句子开启 `--emotion`（如 `happy`）而邻句保持中性时，响度落差会很明显。
-   - 优先路径：用 `$media-tools` 的 `audio loudnorm` 将每句统一到一致目标响度（常用 `-16 LUFS`），输出到新目录（如 `voice_norm/`）。
-   - 无 `$media-tools` 兜底（单遍预览可用下方命令，正式交付建议先跑 `print_format=json` 测量再二遍 `linear=true`）：
+   - 将每句统一到一致目标响度（常用 `-16 LUFS`），输出到新目录（如 `voice_norm/`）。单遍预览可用下方命令，正式交付建议先跑 `print_format=json` 测量再二遍 `linear=true`：
      ```bash
      ffmpeg -n -i {去静音.wav} -af "loudnorm=I=-16:TP=-1.5:LRA=11" -ar 48000 -ac 1 {响度统一.wav}
      ```
 3. **异常体检**：
-   - 优先路径：用 `$media-tools` 的 `audio info` 复核综合响度与真峰值，用 `audio analyze` 检查硬削波并定位异常长静音。
-   - 无 `$media-tools` 兜底：
+   - 综合响度与真峰值看 `ebur128` 汇总，异常静音看 `silencedetect` 的起止秒数，并区分刻意留白：
      ```bash
-     ffmpeg -hide_banner -i {响度统一.wav} -af "ebur128=peak=true" -f null -
+     ffmpeg -hide_banner -i {响度统一.wav} -af "ebur128=peak=true,silencedetect=noise=-42dB:d=0.35" -f null -
      ```
+   - 在干声或终混未定标的版本上查削波，避免降电平后漏掉已削平的波形。没有专用检测工具时，用波形查看器放大疑似破音段并试听，检查是否出现连续削平的峰顶；真峰值低于上限不等于没有已经发生的削波。
 
 ## 第 2 步：句间留白拼装与后期精准卡点
 
@@ -107,10 +105,8 @@ ffmpeg -n -i {响度统一.wav} -af "highpass=f=90,equalizer=f=6800:t=q:w=2.5:g=
    ```
    （`{目标总时长秒}` 一般取人声总时长加片尾留白；`{淡出起始秒}` 取 `{目标总时长秒} - 1.5`。）
 3. **终混响度定标与验收**：
-   - 优先路径：
-     - 用 `$media-tools` 的 `audio loudnorm` 将终混定标到目标响度（流媒体与课程常用 `-16` 至 `-14 LUFS`，真峰值不高于 `-1.0 dBTP`）。
-     - 用 `audio info` 核对综合响度与真峰值是否达标，改版对比时用 `audio diff` 核对差异。
-   - 无 `$media-tools` 兜底：用 `ffmpeg -n` 跑两遍 `loudnorm`（先 `print_format=json` 测量，再带 `measured_*` 与 `linear=true` 输出终混）并用 `ebur128=peak=true` 复核。
+   - 流媒体与课程常用目标响度为 `-16` 至 `-14 LUFS`，真峰值不高于 `-1.0 dBTP`，并须确认无硬削波。
+   - 若环境已有现成二遍响度定标与音频质检工具可优先复用，否则用 `ffmpeg -n` 跑两遍 `loudnorm`（先 `print_format=json` 测量，再带 `measured_*` 与 `linear=true` 输出终混）并用 `ebur128=peak=true` 复核。
 
 ## 交付
 

@@ -45,7 +45,7 @@
 | 情绪 `--emotion` | 不传，由模型按文本判断 | `happy`、`sad`、`angry`、`fearful`、`disgusted`、`surprised`、`calm`、`fluent`、`whisper` |
 | 多音字 `--tone` / `--tone-file` | 不传 | 格式 `原文/读法`，如 `着床/(zhuo2)(chuang2)`，`--tone` 可重复传入 |
 | 句内停顿 | 写在文本内 | 用 `<#0.4#>` 插入停顿（`0.01–99.99` 秒，不可连续叠加） |
-| 格式 | 由输出扩展名或 `--format` 决定 | `.wav`、`.mp3`、`.flac`，需要继续做后处理混音（[post-process.md](post-process.md)）或交给 `$media-tools` 时用 `.wav` |
+| 格式 | 由输出扩展名或 `--format` 决定 | `.wav`、`.mp3`、`.flac`，需要继续做后处理混音（[post-process.md](post-process.md)）或交给后续音频工具处理时用 `.wav` |
 
 其余可选参数：
 - `--vol`：音量，大于 `0` 且不超过 `10`，默认 `1.0`。

@@ -1,17 +1,29 @@
 # 视频
 
-命令用 `uv run {scripts}/media.py video <命令> [参数]` 执行，`{scripts}` 指本 skill 的 `scripts` 目录。
+命令用 `uv run {scripts}/media.py video <命令> [参数]` 执行，`{scripts}` 为本 skill 根目录下的 `scripts` 目录（相对本文件为 `../scripts`，建议拼成绝对路径以便在任意工作目录运行）。
 
 前置条件：ffmpeg 和 ffprobe 都在 PATH 中。缺少时命令报环境缺失、退出码 4，请用户安装完整的 FFmpeg，不要改用别的方式读取视频信息。
 
 通用规则：
 
-- 输出视频必须是还不存在的 `.mp4`、`.mov` 或 `.mkv` 文件；图片类输出（`--sheet`、`video frames --output`）按图片扩展名规则。
+- 输出视频必须是还不存在的 `.mp4`、`.mov` 或 `.mkv` 文件。图片类输出（`--sheet`、`video frames --output`）按图片扩展名规则。
 - 写文件的命令都可以加 `--dry-run` 先检查。加 `--json` 输出固定结构。
-- 交付级命令：`trim`、`concat` 走 H.264 CRF 12 + AAC 192k 重编并逐帧核验帧数；`deliver` 按合规预设控制码率上限、固定 GOP、`bt709`、`yuv420p` 与 `+faststart`。
+- 交付级命令：`trim`、`concat` 走 H.264 CRF 12 + AAC 192k 重编并逐帧核验帧数。
+- 合规交付编码命令：`deliver` 按合规预设控制码率上限、固定 GOP、`bt709`、`yuv420p` 与 `+faststart`。
 - 审片与体检级命令（`review-clip`、`frames`、`audit`、`diff`）采用快速定位、流式解码或压缩包头读取，适合高频自检。
-- 结果先写在临时位置，核验通过才移到输出位置；不一致时不写出结果并报错。
+- 结果先写在临时位置，核验通过才移到输出位置。不一致时不写出结果并报错。
 - 帧号从 0 起。
+
+## 常见节点主动自检闭环
+
+制作代码渲染视频、AI 视频或剪辑成片时，即使未收到显式质检指令，也按所处节点执行对应体检，不凭几张静帧草率交付：
+
+| 刚完成的节点 | 不查常踩的坑 | 推荐自检顺序 |
+| --- | --- | --- |
+| 序列帧准备压片，或独立视频轨准备合流音轨 | 缺帧损坏帧白压片、重编码损画质、音画时长漂移截断片尾 | 序列帧先走 `image check-seq`（见 [image.md](image.md)）再用 `video deliver --seq-dir`；独立成片合流音轨用 `video mux` 自动核验真实单轨时长差 |
+| 成片刚导出，准备交付给用户 | 滑窗码率暴涨致播放卡顿、长 GOP 拖进度条卡死、非 `yuv420p`/缺 `faststart`/VFR 无法跨平台播、整屏真死帧、黑白闪、音轨响度或削顶异常 | 先跑 `video audit --sheet {联络表.png}` 一站排查，确认属于码率或编码兼容问题后，用 `video deliver` 输出新文件，再复跑 `video audit` 核对该问题是否解决；死帧、闪帧、音画错位先回到源素材或剪辑排查 |
+| 动效、转场或节奏刚调完，需确认实际播放观感，或成片交付前抽查关键片段 | 静态抽帧看不出掉帧、卡顿、节奏拖沓或音画对不上拍 | 用 `video review-clip --spans ... --burn-tc` 批量切带绝对时码的 720p 审片片，用多模态工具亲自看片听音；怀疑某秒跳变时用 `video frames --cut-at {秒}` 看真实相邻两帧变化区与热图 |
+| 对成片做了局部修改重渲 | 改动波及非目标时段，或导致后续全部镜头时间轴偏移 | 用 `video diff` 核验变化区间是否严格落在目标时段、非目标段是否只存在编码引起的低幅误差；要求像素完全一致时，比较无损源帧（同步改了音轨时补跑 `audio diff`，见 [audio.md](audio.md)） |
 
 ## 选命令
 
@@ -27,16 +39,6 @@
 | 无损复制视频轨并合流音轨，落盘前读取单轨真实时长核验对齐 | `video mux` |
 | 只读逐帧对比两版视频，定位精确变化时间段与未变化区基线误差 | `video diff` |
 | VBV 限流、固定 GOP、bt709、yuv420p 与 faststart 合规交付编码（视频重编或序列帧直压） | `video deliver` |
-
-## 代码视频与成片交付自检闭环
-
-制作代码渲染视频、AI 视频或剪辑成片后，按以下五步闭环核验，不凭静态图下结论：
-
-1. 先跑 `video audit --sheet {联络表.png}`，一站排查滑窗码率暴涨、长 GOP、播放兼容隐患（非 `yuv420p`、未 `faststart`、VFR）、整屏真死帧、黑白闪与音轨响度/真峰值异常；若发现码率暴涨或兼容告警，直接用 `video deliver` 合规重编。
-2. 对转场、高潮与告警区间，用 `video review-clip --spans ... --burn-tc` 批量切出带绝对时码的轻量 720p@30fps 审片视频。
-3. 用多模态读文件工具亲自观看并收听审片片段，对照左上角 `HH:MM:SS.mmm` 核验节奏与动效。
-4. 发现某秒疑似位置跳变时，用 `video frames --cut-at {秒} --output {对照图.png}` 核验真实相邻两帧的变化集中区与差异热图。
-5. 局部修改重渲后，用 `video diff` 与 `audio diff` 核对新旧两版，确认仅改动预期时段、未引起其余片段偏移。
 
 ## video info
 
@@ -97,7 +99,8 @@ uv run {scripts}/media.py video review-clip --input {视频} --spans {起1:长1,
 ```
 
 - `--burn-tc` 在画面左上角烧录原片绝对时码（`HH:MM:SS.mmm`），直接对齐播放器进度条，看片报点不偏秒。
-- 单段参数与批量参数不可混用；任意区间超出视频总时长时拒绝执行。
+- 单段参数与批量参数不可混用。
+- 任意区间超出视频总时长时拒绝执行。
 
 ## video frames
 
@@ -124,13 +127,13 @@ uv run {scripts}/media.py video frames --input {视频} --cut-frame {切点帧�
 1. **滑窗码率暴涨与长 GOP 监测**：按解码序（DTS）读 `ffprobe` 包头并以 `0.25s` 细步长在完整 `--bitrate-window` 上滑动求和，避免跨整秒边界漏检与尾窗误报。
 2. **播放兼容性检查**：自动检测像素格式是否 `yuv420p`、分辨率是否偶数、MP4/MOV 索引头（`moov`）是否 `faststart` 前置、是否疑似 VFR 可变帧率。
 3. **动态与真死帧体检**：区分**真卡死死帧**（ROI 内像素变化占比 `< 0.05%` 持续超过 `--static-sec` 秒，列为告警）与**低动态微动段**（如白底光标闪烁/局部打字，仅作信息统计不误报），同步检出纯黑帧与纯白闪帧。
-4. **音轨健康体检**：带音轨时默认检查综合响度（过轻/过响/近似无声）、真峰值削顶风险（`> -0.5 dBTP`）与真实音画时长差；纯画面快速巡检可加 `--no-audio-check`。
+4. **音轨健康体检**：带音轨时默认检查综合响度（过轻/过响/近似无声）、真峰值削顶风险（`> -0.5 dBTP`）与真实音画时长差，纯画面快速巡检可加 `--no-audio-check`。
 
 ```bash
 uv run {scripts}/media.py video audit --input {视频} [--sample-fps 4.0] [--roi 0,0.08,1,0.76] [--static-threshold 0.35] [--static-sec 2.5] [--bitrate-window 1.0] [--bitrate-limit 25.0] [--bitrate-spike-ratio 3.5] [--max-gop 5.0] [--sheet {总览图.png}] [--no-audio-check]
 ```
 
-- `--roi` 默认 `0,0.08,1,0.76`，自动避开顶部 HUD 与底部字幕区；查全画幅传 `0,0,1,1`。
+- `--roi` 默认 `0,0.08,1,0.76`，自动避开顶部 HUD 与底部字幕区，查全画幅传 `0,0,1,1`。
 - 给 `--sheet` 时写出 4x6 全片体检联络表，每格标注时刻、动态、亮度与该时刻滑窗码率，暴涨段自动标红。
 
 ## video mux
@@ -142,8 +145,8 @@ uv run {scripts}/media.py video mux --video {视频} --audio {音频} --output {
 ```
 
 - `strict`（默认）：音画时长差超过 `--max-drift` 时拒绝写出并报出精确差值。
-- `trim-audio`：截短过长音频至视频时长；若音频本身短于视频则前置报错。
-- `pad-audio`：对过短音频末尾补静音至视频时长；若音频本身长于视频则前置报错。
+- `trim-audio`：截短过长音频至视频时长，若音频本身短于视频则前置报错。
+- `pad-audio`：对过短音频末尾补静音至视频时长，若音频本身长于视频则前置报错。
 - `auto`：音频过长则截齐、过短则末尾补静音，自动对齐视频时长。
 
 ## video diff
@@ -154,7 +157,8 @@ uv run {scripts}/media.py video mux --video {视频} --audio {音频} --output {
 uv run {scripts}/media.py video diff --a {参考视频A} --b {新版视频B} [--width 480] [--pixel-threshold 12] [--changed-pct 0.05]
 ```
 
-- 流式双管道解码，不占用整片内存；若两段视频分辨率或帧率不同会缩放对齐并在说明中提示。
+- 流式双管道解码，不占用整片内存。
+- 若两段视频分辨率或帧率不同，会自动缩放对齐并在说明中提示。
 - 报告双方准确解码帧数、帧数差、变化区间（起止秒与起止帧、峰值变化像素占比）以及未变化帧的最大基线误差。
 
 ## video deliver
@@ -177,5 +181,6 @@ uv run {scripts}/media.py video deliver --seq-dir {帧目录} --fps {帧率} --o
 | `2pass` | 两遍 H.264 High 目标平均码率（`--bitrate`，默认 `8.0` Mbps，VBV 1.5x 上限）、`yuv420p`、`+faststart`、AAC 256k |
 | `prores` | ProRes 422 HQ（`yuv422p10le` + `pcm_s24le`），输出扩展名须为 `.mov` |
 
-- 落盘前自动核验像素格式、`faststart`、序列帧总帧数及实测峰值码率与最大 GOP；H.264 预设的 Level 会随实际分辨率与帧率自动抬升至最低合规值。
+- 落盘前自动核验像素格式、`faststart`、序列帧总帧数及实测峰值码率与最大 GOP。
+- H.264 预设的 Level 会随实际分辨率与帧率自动抬升至最低合规值。
 - 序列帧配音模式在编码前先校验音画时长差（超过 `0.5s` 前置拒绝），并按画面精确时长对齐音轨防止末帧被截断。
