@@ -44,7 +44,11 @@
      ```bash
      ffmpeg -hide_banner -i {响度统一.wav} -af "ebur128=peak=true,silencedetect=noise=-42dB:d=0.35" -f null -
      ```
-   - 在干声或终混未定标的版本上查削波，避免降电平后漏掉已削平的波形。没有专用检测工具时，用波形查看器放大疑似破音段并试听，检查是否出现连续削平的峰顶；真峰值低于上限不等于没有已经发生的削波。
+   - 查硬削波须在 `{干声.wav}` 或 `{终混未定标.wav}` 上执行，因为降电平后真峰值低于上限并不代表原波形没有已发生的平顶削波。
+   - 没有专用削波检测工具时，先用 `ffmpeg` 的 `astats` 初筛满幅峰值与连续平顶指标（`Peak level dB` 接近 `0 dB` 且 `Flat factor` 或 `Peak count` 明显偏高时，提示用户人工试听或放大波形复核）：
+     ```bash
+     ffmpeg -hide_banner -i {干声.wav} -af "astats=metadata=0:reset=0" -f null -
+     ```
 
 ## 第 2 步：句间留白拼装与后期精准卡点
 
@@ -105,8 +109,8 @@ ffmpeg -n -i {响度统一.wav} -af "highpass=f=90,equalizer=f=6800:t=q:w=2.5:g=
    ```
    （`{目标总时长秒}` 一般取人声总时长加片尾留白；`{淡出起始秒}` 取 `{目标总时长秒} - 1.5`。）
 3. **终混响度定标与验收**：
-   - 流媒体与课程常用目标响度为 `-16` 至 `-14 LUFS`，真峰值不高于 `-1.0 dBTP`，并须确认无硬削波。
-   - 若环境已有现成二遍响度定标与音频质检工具可优先复用，否则用 `ffmpeg -n` 跑两遍 `loudnorm`（先 `print_format=json` 测量，再带 `measured_*` 与 `linear=true` 输出终混）并用 `ebur128=peak=true` 复核。
+   - 流媒体与课程常用目标响度为 `-16` 至 `-14 LUFS`，真峰值不高于 `-1.0 dBTP`，并须在定标前的 `{终混未定标.wav}` 上确认无硬削波。
+   - 若环境已有现成二遍响度定标与音频质检工具可优先复用，否则按第 1 步《异常体检》先查 `{终混未定标.wav}` 削波，再用 `ffmpeg -n` 跑两遍 `loudnorm`（先 `print_format=json` 测量，再带 `measured_*` 与 `linear=true` 输出终混），最后用 `ebur128=peak=true` 复核终混响度与真峰值。
 
 ## 交付
 
