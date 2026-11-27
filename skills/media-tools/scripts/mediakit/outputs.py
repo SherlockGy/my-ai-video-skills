@@ -64,3 +64,13 @@ class TempOutput:
         # 只清理本次调用自己创建的这一个临时文件
         if not self.done and self.path.exists():
             self.path.unlink()
+
+
+def commit_all(temps: list[TempOutput]) -> None:
+    """原子提交一批临时文件：全部前置核验完成后依次落盘，异常时自动清理未提交临时文件。"""
+    try:
+        for temp in temps:
+            temp.commit()
+    finally:
+        for temp in temps:
+            temp.discard()

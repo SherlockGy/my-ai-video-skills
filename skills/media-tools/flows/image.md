@@ -23,6 +23,10 @@
 | 把一张图的一块原样换进另一张图 | `image replace` |
 | 把带透明的图叠加到另一张图上 | `image composite` |
 | 缩放到指定尺寸 | `image fit` |
+| 查尺寸、32倍数、透明占比、主体精确 bbox、四周留白与主色 | `image inspect` |
+| 校验渲染序列帧编号连续、文件头尾完整、分辨率一致与可选黑帧抽检 | `image check-seq` |
+| 对纯绿/品红/纯色底原图做边界漫水抠像、去溢色与紧致裁边 | `image chroma-key` |
+| 按透明通道连通域自动拆出精灵或道具拼版 | `image split-sprites` |
 
 ## image crop
 
@@ -128,3 +132,54 @@ uv run {scripts}/media.py image fit --input {输入} --output {输出} --size {�
 | stretch | 直接拉伸到目标尺寸，比例不同时会变形，命令会提示 |
 
 目标尺寸不是 32 的倍数时命令会提示，因为 MiniMax H3 要求宽高是 32 的倍数。
+
+## image inspect
+
+只读体检图片元信息、透明留白与主色，不写任何文件。
+
+```bash
+uv run {scripts}/media.py image inspect --input {图片} [--bg-tolerance 12] [--top-colors 5]
+```
+
+- 报告宽高、宽高比、是否 32 倍数、格式、颜色模式、文件字节与透明像素占比。
+- 自动计算有效主体边界框 `x,y,w,h` 与四周留白像素：有透明像素时按透明通道判定，无透明通道且四角底色一致时按 `--bg-tolerance` 判定。输出的主体范围可直接传给 `image crop --box` 去边。
+- 在不透明像素上提取 Top-K 主色 HEX 与占比，便于 UI 配色或品牌视觉对齐。
+
+## image check-seq
+
+只读校验渲染序列帧目录，快速发现缺帧、0 字节、截断 PNG/JPEG、分辨率不一致与可选全黑帧。
+
+```bash
+uv run {scripts}/media.py image check-seq --in-dir {帧目录} [--pattern {模板或通配}] [--expected-count {总帧数}] [--start-index {起号}] [--size {宽}x{高}] [--min-bytes 64] [--check-black] [--black-luma 4.0]
+```
+
+- 默认仅读取二进制文件头与文件尾（PNG 检查 `IHDR` 与 `IEND` 块，JPEG 检查 `SOI` 与 `EOI` 标记），上千帧秒级完成。
+- 自动识别统一补零的 FFmpeg 序列模板（如 `frame_%05d.png`），可直接交给 `video deliver --seq-dir` 使用。
+- `--check-black` 开启后对每帧缩略图测平均亮度，低于 `--black-luma` 记入警告列表，不判为文件损坏。
+
+## image chroma-key
+
+面向纯绿底、纯品红底或指定纯色底（`#RRGGBB`）素材的确定性数学抠像，不适用于自然背景照片。
+
+```bash
+uv run {scripts}/media.py image chroma-key --input {原图} --output {输出.png} [--key green|magenta|#RRGGBB] [--low {下阈值}] [--high {上阈值}] [--strong {强背景阈值}] [--edge-band 4] [--trim-pad {留白像素}] [--keep-interior]
+```
+
+- 采用边界 4 连通漫水策略识别背景；`green` / `magenta` 模式默认同时穿透高纯度封闭绿幕孔洞（如提手镂空），主体内部有亮绿/亮品红元素需保留时加 `--keep-interior`。
+- `green` / `magenta` 模式自动执行边缘溢色钳制；`#RRGGBB` 纯色模式自动对半透明边缘执行背景色反混去白边/黑边。
+- 给 `--trim-pad` 时自动按有效透明通道紧致裁边并保留指定像素留白；输出必须为 `.png`、`.webp`、`.tif` 或 `.tiff`。
+
+## image split-sprites
+
+按透明通道 4 连通域自动拆出道具或角色拼版，逐个屏蔽邻近精灵边缘像素并原子落盘。`--prefix` 与 `--names` 二选一。
+
+```bash
+# 按序号命名（前缀-01.png, 前缀-02.png ...）
+uv run {scripts}/media.py image split-sprites --input {透明拼版.png} --out-dir {已存在的目录} --prefix {前缀} [--alpha-thresh 40] [--min-area 200] [--pad 6] [--row-band {行聚类像素}]
+
+# 按显式名称命名（名称数必须与检出精灵数严格一致）
+uv run {scripts}/media.py image split-sprites --input {透明拼版.png} --out-dir {已存在的目录} --names {名1,名2,...} [--alpha-thresh 40] [--min-area 200] [--pad 6] [--row-band {行聚类像素}]
+```
+
+- 输入必须已有透明背景（非透明原图先用 `image chroma-key` 去底）。
+- 按从上到下、从左到右自动聚类排序；给 `--names` 时名称数必须与检出精灵数严格一致，否则拒绝写出且不留任何文件。

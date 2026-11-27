@@ -15,9 +15,13 @@
 
 | 要做的事 | 命令 |
 | --- | --- |
-| 查时长、采样率、声道、综合响度 | `audio info` |
+| 查时长、采样率、声道、综合响度、真峰值与 LRA | `audio info` |
 | 按秒截取一段 | `audio cut` |
-| 统一到目标响度 | `audio loudnorm` |
+| EBU R128 二遍线性统一到目标响度 | `audio loudnorm` |
+| 分析能量曲线、削顶破音、静音停顿、BGM 鼓点落点与粗略 BPM | `audio analyze` |
+| 去除头尾静音并加防咔哒微淡入淡出（单文件或目录批量） | `audio trim-silence` |
+| 只读逐样本对比两版音频或视频音轨，定位显著差异区间与时长差 | `audio diff` |
+| 按目标视频帧率导出 4 通道归一化音频包络（`.json` / `.npy`） | `audio envelope` |
 
 ## audio info
 
@@ -25,7 +29,7 @@
 uv run {scripts}/media.py audio info --input {音频}
 ```
 
-综合响度单位是 LUFS，真峰值单位是 dBTP。
+综合响度单位是 LUFS，真峰值单位是 dBTP，动态范围 LRA 单位是 LU。
 
 ## audio cut
 
@@ -43,5 +47,56 @@ uv run {scripts}/media.py audio loudnorm --input {音频} --output {输出} [--t
 ```
 
 - `--target` 是目标综合响度，-40 到 -5 LUFS，默认 -16。
-- 输出里报告处理前后的响度。很短或很安静的音频处理后可能与目标相差超过 1.5 LUFS，命令会提示。
+- 默认执行 EBU R128 二遍线性标准化：先按目标测量真实响度与偏移，再线性增益统一，避免单遍动态抽吸并提高精度；遇到全静音等无法线性测量的输入时自动回退单遍模式。
+- 输出报告处理前后的综合响度与真峰值。
 - 比对两段声音的音色前，先把两段统一到同一响度再听。
+
+## audio analyze
+
+只读信号分析（纯 numpy 向量化 + ffmpeg，无模型依赖），用于精准定位 BGM 鼓点起振沿、排查硬削波破音和提取旁白气口停顿。
+
+```bash
+uv run {scripts}/media.py audio analyze --input {音频} [--window 0.5] [--silence-db -42] [--min-silence 0.35] [--top-drops 5]
+```
+
+- 输出整体 RMS dBFS、原声道峰值 dBFS，并区分**真实硬削波失真**（任一声道连续 `>= 3` 样本贴顶 `>= 0.998`）与有损音频常见的单点解码过冲，避免对正常 MP3 误报破音。
+- 输出静音停顿区间清单（低于 `--silence-db` 且持续不短于 `--min-silence` 秒），可直接用于旁白切句与字幕排期。
+- 对能量曲线做 `-55 dB` 噪声底限钳制并前向校准起振沿，输出低频（20–160Hz）与全频同步抬升的鼓点候选落点与粗略 BPM，避免给 BGM 盲猜切入秒数。
+- 加 `--json` 可获得按 `--window` 采样的完整分窗能量与低频占比序列。
+
+## audio trim-silence
+
+确定性裁去音频头尾静音，并在首尾施加余弦微淡入淡出防止切点咔哒爆音，适合 TTS 配音与录屏旁白预处理。
+
+```bash
+# 单文件模式
+uv run {scripts}/media.py audio trim-silence --input {输入} --output {输出} [--thresh-db -42] [--pad-ms 28] [--fade-ms 8]
+
+# 批量目录模式（扫描输入目录下音频，全部核验通过后统一落盘）
+uv run {scripts}/media.py audio trim-silence --in-dir {输入目录} --out-dir {输出目录} [--ext .wav] [--thresh-db -42] [--pad-ms 28] [--fade-ms 8]
+```
+
+- 单文件参数与批量目录参数不可混用；整段音频全部低于阈值时拒绝写出。
+- 输出报告每个文件的原始时长、裁去开头/结尾毫秒数与净时长（可直接用于时间轴编排）。
+
+## audio diff
+
+只读逐样本对比两段音频（统一解码为 48 kHz 立体声 float32），用于排查混音或重编前后哪些时段发生了变化。
+
+```bash
+uv run {scripts}/media.py audio diff --a {音频或视频A} --b {音频或视频B} [--window 0.25] [--rel-threshold -30]
+```
+
+- 报告双方样本数、时长差（毫秒）、差值峰值与 RMS（dBFS）、相对信号差值（dB）及归并后的显著差异区间。
+- 任意一方在窗口内非静音即参与比较，可检出原本静音处多出杂音的情况。
+
+## audio envelope
+
+按目标视频帧率提取 4 通道归一化音频包络 `[sub, transient, mid, high]`，供 HTML/Canvas/Three.js（`.json`）或 Python/Blender（`.npy`）直接读取驱动画面，也可在更换旁白时冻结包络免重渲画面。
+
+```bash
+uv run {scripts}/media.py audio envelope --input {音频或视频} --output {包络.json或.npy} [--fps 60] [--frames {总帧数}] [--release 0.85]
+```
+
+- 四通道频段定义：`sub`（20–110 Hz 超低音脉搏）、`transient`（512 采样短窗 60–6000 Hz 正向频谱通量重拍瞬态）、`mid`（180–1600 Hz 中频律动）、`high`（2400–11000 Hz 高频泛音）。
+- 每通道按 P99 归一化（上限 1.35）并做按 60fps 参考时间常数换算的指数回落平滑（24/30/60fps 下物理衰减时长一致）；写出前核验 `.npy` 形状 `(frames, 4)` 或 `.json` 帧数一致。

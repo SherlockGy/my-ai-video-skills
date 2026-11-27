@@ -294,16 +294,31 @@ def cuts(input_path: str, threshold: float, min_shot: float, sheet: str | None, 
 # ---------- 音频 ----------
 
 
-def _loudness(path: Path) -> dict:
-    """用 loudnorm 的测量模式读响度，单位 LUFS。"""
+def _loudness(path: Path, target: float = -16.0) -> dict:
+    """用 loudnorm 的测量模式读响度与动态统计，供检测与二遍线性标准化共用。"""
     _, report = _run([_tool("ffmpeg"), "-nostdin", "-hide_banner", "-i", str(path),
-                      "-af", "loudnorm=print_format=json", "-f", "null", "-"], f"测量 {path.name} 的响度")
+                      "-af", f"loudnorm=I={target}:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"], f"测量 {path.name} 的响度")
     # loudnorm 的测量结果打印在错误输出里
     match = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", report, re.S)
     if not match:
         raise StateError(f"没能从 ffmpeg 输出里读到 {path.name} 的响度")
     values = json.loads(match.group(0))
-    return {"综合响度": float(values["input_i"]), "真峰值": float(values["input_tp"])}
+    return {
+        "综合响度": float(values["input_i"]),
+        "真峰值": float(values["input_tp"]),
+        "响度范围LRA": float(values["input_lra"]),
+        "_measured": {
+            "I": values["input_i"],
+            "TP": values["input_tp"],
+            "LRA": values["input_lra"],
+            "thresh": values["input_thresh"],
+            "offset": values["target_offset"],
+        },
+    }
+
+
+def _public_loudness(raw: dict) -> dict:
+    return {k: v for k, v in raw.items() if not k.startswith("_")}
 
 
 def audio_facts(path: Path) -> dict:
@@ -322,8 +337,11 @@ def audio_facts(path: Path) -> dict:
 def audio_info(input_path: str) -> tuple[dict, list[str]]:
     path = require_input(input_path, "音频")
     facts = audio_facts(path)
-    facts.update(_loudness(path))
-    lines = [f"{facts['时长']} 秒，{facts['编码']}，{facts['采样率']} Hz，{facts['声道']} 声道，综合响度 {facts['综合响度']} LUFS，真峰值 {facts['真峰值']} dBTP"]
+    facts.update(_public_loudness(_loudness(path)))
+    lines = [
+        f"{facts['时长']} 秒，{facts['编码']}，{facts['采样率']} Hz，{facts['声道']} 声道，"
+        f"综合响度 {facts['综合响度']} LUFS，真峰值 {facts['真峰值']} dBTP，LRA {facts['响度范围LRA']} LU"
+    ]
     return facts, lines
 
 
@@ -364,22 +382,37 @@ def loudnorm(input_path: str, output: str, target: float, dry_run: bool) -> tupl
         raise UsageError("--target 必须在 -40 到 -5 LUFS 之间")
     out = require_new_output(output, AUDIO_EXT)
     source = require_input(input_path, "音频")
-    before = _loudness(source)
-    data = {"目标响度": target, "处理前": before, "输出": out}
-    lines = [f"处理前综合响度 {before['综合响度']} LUFS，目标 {target} LUFS"]
+    before_raw = _loudness(source, target=target)
+    before = _public_loudness(before_raw)
+    measured = before_raw["_measured"]
+    # 实测值全部为有限数值时启用 EBU R128 二遍线性标准化，避免单遍动态抽吸与响度漂移
+    use_two_pass = all(
+        not (str(measured[k]).lower() in ("-inf", "inf", "nan"))
+        for k in ("I", "TP", "LRA", "thresh", "offset")
+    )
+    data = {"目标响度": target, "模式": "二遍线性" if use_two_pass else "单遍动态", "处理前": before, "输出": out}
+    lines = [f"处理前综合响度 {before['综合响度']} LUFS，目标 {target} LUFS（{data['模式']}）"]
     if dry_run:
         return data, lines
+    if use_two_pass:
+        af_str = (
+            f"loudnorm=I={target}:TP=-1.5:LRA=11:linear=true:"
+            f"measured_I={measured['I']}:measured_TP={measured['TP']}:"
+            f"measured_LRA={measured['LRA']}:measured_thresh={measured['thresh']}:offset={measured['offset']}"
+        )
+    else:
+        af_str = f"loudnorm=I={target}:TP=-1.5:LRA=11"
     temp = TempOutput(out)
     try:
         _run([_tool("ffmpeg"), "-nostdin", "-loglevel", "error", "-y", "-i", str(source), "-vn",
-              "-af", f"loudnorm=I={target}:TP=-1.5:LRA=11", "-ar", str(audio_facts(source)["采样率"]),
+              "-af", af_str, "-ar", str(audio_facts(source)["采样率"]),
               *_codec_for(out), str(temp.path)], "统一响度")
-        after = _loudness(temp.path)
+        after = _public_loudness(_loudness(temp.path))
         temp.commit()
     finally:
         temp.discard()
     data["处理后"] = after
-    lines.append(f"处理后综合响度 {after['综合响度']} LUFS")
+    lines.append(f"处理后综合响度 {after['综合响度']} LUFS，真峰值 {after['真峰值']} dBTP")
     if abs(after["综合响度"] - target) > 1.5:
-        lines.append("说明：处理后与目标相差超过 1.5 LUFS，常见于很短或很安静的音频")
+        lines.append("说明：处理后与目标相差超过 1.5 LUFS，常见于极短或极安静的音频")
     return data, lines
